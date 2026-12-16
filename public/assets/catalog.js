@@ -133,5 +133,24 @@
     };
   }
 
-  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, D, uid, buildPlan };
+  // Palabras con las que se reconoce cada módulo en un texto (kick-off de HubSpot, minutas).
+  const KEYWORDS = {
+    desempeno: /desempe|performance|evaluaci[oó]n de (desempe|competencia)|successfactors/i, objetivos: /objetivo|okr|\bgoals?\b/i,
+    vacaciones: /vacaci|licencia|ausencia|time ?off/i, documentos: /legajo|recibo|documentos? personal/i, onboarding: /onboarding|inducci/i,
+    asistencia: /asistencia|fichaje|ficha(r|da)|control horario|time ?tracking|turnos/i, reconocimientos: /reconocim|kudos/i, px: /clima|engagement|people experience/i,
+    encuestas: /encuesta/i, muro: /\bmuro\b|comunicaci[oó]n interna|\bfeed\b/i, chats: /\bchats?\b/i, organigrama: /organigrama/i,
+    capacitacion: /capacitaci|learning|cursos?\b|formaci[oó]n/i, reclutamiento: /reclutam|\bats\b|selecci[oó]n de personal|b[uú]squedas/i,
+    servicios: /mesa de ayuda|service management|tickets?\b|gesti[oó]n de servicios/i, formularios: /formulario/i, eventos: /\beventos?\b/i,
+    librerias: /librer[ií]a|base de conocimiento|knowledge/i, noticias: /noticias|newsletter/i,
+  };
+  // Mail de aviso de vacaciones al cliente (mismo espíritu que el mensaje de WhatsApp) con la última minuta.
+  const handoffMail = (data, o) => {
+    const fd = x => x ? `${x.slice(8, 10)}/${x.slice(5, 7)}` : '';
+    const last = [...(data.minutas || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+    const pend = last ? (last.tasks || []).filter(t => !t.done) : [];
+    return `¡Hola equipo de ${data.client?.name || ''}! 👋\n\nLes cuento que ${o.from ? `del ${fd(o.from)} al ${fd(o.until)}` : `hasta el ${fd(o.until)}`} voy a estar de vacaciones 🌴. En esos días los va a acompañar ${o.colleague}, Onboarding Leader de Humand, que ya tiene todo el contexto y está en copia de este mail.\n`
+      + (o.withMinuta && last ? `\nLes dejo el resumen de nuestra última reunión (${fd(last.date)}):\n${last.summary || last.title || ''}\n${pend.length ? `\nPróximos pasos:\n${pend.map(t => `• ${t.text}${t.owner ? ` (${t.owner})` : ''}`).join('\n')}\n` : ''}` : '')
+      + `\nEl plan de implementación actualizado está acá: ${o.link}\n\n¡Nos vemos a la vuelta! 🙌${o.me ? `\n${o.me}` : ''}`;
+  };
+  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, D, uid, buildPlan, KEYWORDS, handoffMail };
 })(window);

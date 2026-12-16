@@ -87,8 +87,16 @@ function summarize(d = {}) {
     stage: d.hubspot?.stage || '',
     pilot: d.hubspot?.pilot || '',
     owner: d.humand?.name || '',
+    // Para las alertas del inicio
+    lateTasks: (d.minutas || []).flatMap(m => m.tasks || []).filter(t => !t.done && t.due && t.due < today()).length,
+    lateRows: rows.filter(r => !r.done && (r.end || r.start) && (r.end || r.start) < today()).length,
+    openTasks: (d.minutas || []).flatMap(m => m.tasks || []).filter(t => !t.done).length,
+    lastClient: Object.values(d.clientChecks || {}).map(c => c.at).sort().pop() || null,
+    hsDeal: (/0-3\/(\d+)/.exec(d.hubspot?.url || '') || [])[1] || null,
+    noGoals: !d.goals?.objective,
   };
 }
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 
 export async function getPlan(id) {
   if (LOCAL) return readLocal().plans.find(p => p.id === id && !p.archived) || null;
@@ -278,4 +286,25 @@ export async function teamPeople() {
   if (LOCAL) { const db = readLocalFull(); rows = [...db.plans.map(p => p.owner_email), ...db.shares.map(s => s.email)]; }
   else rows = [...(await sb('plans?archived=eq.false&select=owner_email')).map(p => p.owner_email), ...(await sb('plan_shares?select=email')).map(s => s.email)];
   return [...new Set(rows.filter(Boolean))].sort();
+}
+
+// ---------- pedidos de correo (los procesa la tarea programada de Claude de cada persona, desde su Gmail) ----------
+export async function createMailRequest(r) {
+  const row = { id: crypto.randomUUID(), status: 'pending', created_at: now(), ...r };
+  if (LOCAL) { const db = readLocalFull(); (db.mail ||= []).push(row); writeLocal(db); return row; }
+  const out = await sb('mail_requests', { method: 'POST', body: row, prefer: 'return=representation' });
+  return out[0];
+}
+export async function listMailRequests(planId) {
+  if (LOCAL) return (readLocalFull().mail || []).filter(x => x.plan_id === planId).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 20);
+  return sb(`mail_requests?plan_id=eq.${encodeURIComponent(planId)}&select=*&order=created_at.desc&limit=20`);
+}
+export async function cancelMailRequest(id, planId) {
+  if (LOCAL) { const db = readLocalFull(); const r = (db.mail || []).find(x => x.id === id && x.plan_id === planId && x.status === 'pending'); if (r) r.status = 'cancelled'; writeLocal(db); return; }
+  await sb(`mail_requests?id=eq.${encodeURIComponent(id)}&plan_id=eq.${encodeURIComponent(planId)}&status=eq.pending`, { method: 'PATCH', body: { status: 'cancelled' } });
+}
+
+export async function listExpansions(planId) {
+  if (LOCAL) return (readLocalFull().expansions || []).filter(x => x.plan_id === planId);
+  return sb(`plan_expansions?plan_id=eq.${encodeURIComponent(planId)}&select=*&order=opened_at.desc.nullslast`);
 }

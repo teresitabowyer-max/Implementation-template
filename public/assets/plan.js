@@ -38,8 +38,23 @@
 
   // ---------- guardado automático ----------
   let saveTimer;
-  P.save = (immediate) => {
+  // Deshacer: guardamos cómo estaba el plan antes de cada cambio (hasta 30 pasos).
+  P.snapshot = () => { st.lastSnap = JSON.stringify(st.data); };
+  P.undo = () => {
+    if (!st.undo || !st.undo.length) return P.toast('No hay cambios para deshacer');
+    const prev = st.undo.pop();
+    const keep = { _teamRev: st.data._teamRev, clientChecks: st.data.clientChecks };
+    st.data = migrate(Object.assign(JSON.parse(prev), keep)); st.lastSnap = JSON.stringify(st.data);
+    P.save(true, true); P.render(); P.toast('Cambio deshecho');
+  };
+  P.save = (immediate, fromUndo) => {
     if (!st.canEdit) return;
+    if (!fromUndo) {
+      const cur = JSON.stringify(st.data);
+      if (st.lastSnap && st.lastSnap !== cur) { st.undo = st.undo || []; st.undo.push(st.lastSnap); if (st.undo.length > 30) st.undo.shift(); }
+      st.lastSnap = cur;
+      const ub = P.$('[data-act="undo"]'); if (!ub && st.undo && st.undo.length && P.$('.editbar .sp')) P.$('.editbar .sp').insertAdjacentHTML('afterend', '<button class="btn ghost" data-act="undo" title="Deshacer el último cambio (Ctrl/Cmd + Z)">↶ Deshacer</button>');
+    }
     st.saving = 'pending'; P.renderSaveState();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(doSave, immediate ? 0 : 700);
@@ -80,14 +95,17 @@
         n++;
       }
       if (x.kind === 'format' && pl.text) d.meetingFormat = pl.text;
+      // Objetivo y éxito que vinieron en la minuta: solo completan lo que está vacío (no pisan lo escrito a mano).
+      if (x.kind === 'goals') { if (pl.objective && !d.goals.objective) d.goals.objective = pl.objective; if (pl.success && !d.goals.success) d.goals.success = pl.success; }
+      if (x.kind === 'minuta' && pl.goals) { if (pl.goals.objective && !d.goals.objective) d.goals.objective = pl.goals.objective; if (pl.goals.success && !d.goals.success) d.goals.success = pl.goals.success; }
       st.inboxDone.push(x.id);
     });
     st.inbox = [];
-    if (n) P.toast(n === 1 ? 'Se sumó 1 minuta desde Fathom' : `Se sumaron ${n} minutas desde Fathom`);
-    P.save(true); P.render();
+    if (n) P.toast(n === 1 ? 'Se sumó 1 minuta desde tus mails' : `Se sumaron ${n} minutas desde tus mails`);
+    P.save(true, true); P.snapshot(); P.render();
   };
   P.forceSave = () => { st.conflict = null; doSave(true).then(P.render); };
-  P.reloadFromServer = () => { const c = st.conflict; st.conflict = null; st.data = migrate(c.data); st.updatedAt = c.updated_at; P.render(); };
+  P.reloadFromServer = () => { const c = st.conflict; st.conflict = null; st.data = migrate(c.data); st.updatedAt = c.updated_at; st.undo = []; P.snapshot(); P.render(); };
   window.addEventListener('beforeunload', e => { if (st.saving === 'pending' || st.saving === 'saving') { e.preventDefault(); e.returnValue = ''; } });
 
   P.renderSaveState = () => {
@@ -113,6 +131,9 @@
     const def = { showProgress: true, showBaseline: true, showToday: true, showHolidays: true, showUpdates: true, showMinutas: true, showAgenda: true, showDedication: true, showIntegrations: true };
     d.settings = { ...def, ...(d.settings || {}) };
     d.settings.digest = d.settings.digest || { on: false, weekday: 1, to: [], cc: [] };
+    d.goals = d.goals || { objective: '', success: '' };
+    d.postRows = d.postRows || [];
+    if (!d.mailThread) d.mailThread = `${d.client.name} + Humand: Implementación`;
     return d;
   }
   P.migrate = migrate;
@@ -163,7 +184,7 @@
     let a = d.dates.start || (rows[0] && rows[0].start) || P.today;
     let b = d.dates.golive || a;
     rows.forEach(r => { if (r.start < a) a = r.start; if ((r.end || r.start) > b) b = r.end || r.start; });
-    a = D.monday(a); b = D.add(D.monday(b), 6);
+    a = D.monday(a); b = D.add(D.monday(b), 6 + 7 * Math.max(0, Number(d.settings?.extraWeeks) || 0));
     return { a, b, days: D.diff(a, b) + 1 };
   };
   P.holidays = () => {
@@ -171,6 +192,11 @@
     const all = [...(h.list || []), ...(h.custom || [])];
     const seen = new Set();
     return all.filter(x => !h.hidden.includes(x.date) && !seen.has(x.date) && seen.add(x.date)).sort((x, y) => x.date.localeCompare(y.date));
+  };
+  // Feriados del país del equipo Humand (además de los del cliente).
+  P.teamHolidays = () => {
+    const t = st.data.holidays.team; if (!t || !t.country || t.country === st.data.holidays.country) return [];
+    return (t.list || []).filter(x => !(t.hidden || []).includes(x.date));
   };
   P.weeks = () => {
     const { a, b } = P.range(); const out = [];
@@ -182,6 +208,7 @@
   // ---------- render principal ----------
   P.render = () => {
     const d = st.data;
+    if (P.computeDayW) P.computeDayW();
     P.applyBrand();
     document.title = `Plan de trabajo · ${d.client.name} + Humand`;
     document.body.classList.toggle('can-edit', P.editing());
@@ -215,7 +242,7 @@
   };
 
   P.panel = k => {
-    if (k === 'plan') return P.handoffCard() + P.hubspotCard() + P.summaryHtml() + P.ganttSection() + (P.views ? P.views.integrations() + P.views.stage2() : '');
+    if (k === 'plan') return P.handoffCard() + P.hubspotCard() + (P.expansionsCard ? P.expansionsCard() : '') + P.goalsHtml() + P.thisWeekHtml() + P.summaryHtml() + P.ganttSection() + (P.views ? P.views.integrations() + P.views.stage2() : '');
     if (k === 'reuniones') return P.views.reuniones();
     if (k === 'minutas') return P.views.minutas();
     if (k === 'producto') return P.views.producto();
@@ -231,13 +258,19 @@
       <span class="tag ${st.access === 'owner' ? '' : 'other'}">${tag}</span>
       <span class="save" id="saveState"></span>
       <span class="sp"></span>
+      ${st.canEdit && (st.undo || []).length ? '<button class="btn ghost" data-act="undo" title="Deshacer el último cambio (Ctrl/Cmd + Z)">↶ Deshacer</button>' : ''}
+      ${st.data.internal?.redlist ? `<span class="tag rl" title="${esc(st.data.internal.redlistReason || '')}">🚩 En redlist</span>` : ''}
       ${st.canEdit ? '<button class="btn ghost" data-act="preview">👁 Ver como cliente</button>' : ''}
       <button class="btn ghost" data-act="copy-link">🔗 Link del cliente</button>
       ${st.data.hubspot?.url ? `<a class="btn ghost" href="${esc(st.data.hubspot.url)}" target="_blank" rel="noopener" title="Abrir el deal en HubSpot">🟠 HubSpot</a>` : ''}
-      ${st.canEdit ? `<button class="btn ghost ${st.data.internal?.redlist ? 'rl-on' : ''}" data-act="redlist">🚩 ${st.data.internal?.redlist ? 'En redlist' : 'Redlist'}</button>` : (st.data.internal?.redlist ? '<span class="tag rl">🚩 Redlist</span>' : '')}
-      <button class="btn ghost" data-act="history">🕘 Historial</button>
       ${st.access === 'owner' ? '<button class="btn ghost" data-act="share">👥 Compartir</button>' : ''}
-      ${st.canEdit ? '<button class="btn ghost" data-act="config">⚙ Configurar</button><button class="btn" data-act="export">⬇ Exportar</button>' : ''}
+      <div class="more-wrap"><button class="btn ghost" data-act="more" aria-haspopup="true">⋯ Más</button>
+        <div class="more-menu" hidden>
+          ${st.canEdit ? `<button data-act="redlist">🚩 ${st.data.internal?.redlist ? 'Quitar o editar redlist' : 'Marcar como redlist'}</button>` : ''}
+          <button data-act="history">🕘 Historial de cambios</button>
+          ${st.canEdit ? '<button data-act="config">⚙ Configurar el plan</button><button data-act="export">⬇ Exportar (HTML)</button>' : ''}
+          <button data-act="print-client">🖨 Descargar PDF</button>
+        </div></div>
     </div></div>`;
   };
 
@@ -265,6 +298,61 @@
         ${gl ? `<div><small>Go-live previsto</small><b>Semana del ${D.short(D.monday(gl))}</b></div>` : ''}
       </div>
     </div></header>`;
+  };
+
+  // Ayuda corta al lado de cada título: un "?" que al tocarlo explica la sección.
+  P.help = text => `<button class="help no-print" type="button" data-help="${esc(text)}" aria-label="Ayuda">?</button>`;
+  document.addEventListener('click', e => {
+    const h = e.target.closest('[data-help]'); document.querySelectorAll('.help-pop').forEach(x => x.remove());
+    if (!h) return;
+    const pop = document.createElement('div'); pop.className = 'help-pop'; pop.textContent = h.dataset.help;
+    document.body.appendChild(pop); const r = h.getBoundingClientRect();
+    pop.style.top = `${r.bottom + window.scrollY + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.left + window.scrollX - 12, window.innerWidth - 300))}px`;
+  });
+
+  // ---------- objetivo y éxito de la implementación ----------
+  P.goalsHtml = () => {
+    const g = st.data.goals || {}; const ed = P.editing();
+    if (!ed && !g.objective && !g.success) return '';
+    const box = (k, icon, title, ph) => `<div class="goal"><h3>${icon} ${title}</h3>${ed
+      ? `<p contenteditable="true" data-goal="${k}" data-placeholder="${esc(ph)}" class="${g[k] ? '' : 'empty'}">${esc(g[k] || '')}</p>`
+      : `<p>${esc(g[k] || '—')}</p>`}</div>`;
+    return `<section class="goals">${box('objective', '🎯', 'Objetivo de la implementación', 'Ej.: Centralizar la comunicación interna y digitalizar las vacaciones de 700 colaboradores.')}${box('success', '🏁', 'Cómo vamos a medir el éxito', 'Ej.: 80% de activación en el primer mes y 100% de las solicitudes de vacaciones por Humand.')}
+      ${ed ? P.help('Lo completan en la kick-off o la discovery. Si lo escribís en la minuta que mandás por mail, se carga solo. El cliente lo ve arriba de todo.') : ''}</section>`;
+  };
+
+  // ---------- esta semana ----------
+  P.pendingTasks = () => st.data.minutas.flatMap(m => (m.tasks || []).filter(t => !t.done).map(t => ({ m, t })))
+    .sort((x, y) => (x.t.due || '9999').localeCompare(y.t.due || '9999'));
+  P.thisWeekHtml = () => {
+    if (st.printing) return '';
+    const d = st.data; const ed = P.editing();
+    const wk = P.weeks(); let w = wk.find(x => P.today >= x.mon && P.today <= x.sun); let soon = false;
+    if (!w && wk.length && P.today < wk[0].mon) { w = wk[0]; soon = true; }
+    const info = w && P.views ? P.views.weekInfo(w) : null;
+    const ov = w ? (d.agenda[w.mon] || {}) : {};
+    const all = d.rows.filter(r => r.type !== 'group'); const done = all.filter(r => r.done).length;
+    const pct = all.length ? Math.round(done / all.length * 100) : 0;
+    const tasks = P.show('showMinutas') ? P.pendingTasks().slice(0, 5) : [];
+    const lastClient = Object.values(d.clientChecks || {}).map(c => c.at).sort().pop();
+    const ago = lastClient ? Math.round((Date.now() - new Date(lastClient)) / 864e5) : null;
+    if (!w && !tasks.length) return '';
+    const msg = pct >= 100 ? '¡Plan completo! 🎉' : pct >= 50 ? `Llevan ${pct}% del plan 🎉` : pct > 0 ? `Llevan ${pct}% del plan 💪` : 'Arrancamos 🚀';
+    return `<section class="thisweek">
+      <div class="tw-head"><h2>📌 ${soon ? 'Arrancamos' : 'Esta semana'}${w ? ` <span class="muted">· S${w.i} · ${D.range(w.mon, w.sun)}</span>` : ''}</h2>${ed ? P.help('Es lo primero que ve el cliente al abrir el link: qué se trabaja esta semana y sus tareas pendientes.') : ''}
+        <span class="tw-prog">${msg}${ago !== null ? ` · el cliente actualizó hace ${ago === 0 ? 'menos de un día' : ago === 1 ? '1 día' : ago + ' días'}` : ''}</span>
+        ${ed ? '<button class="btn sm ghost no-print" data-act="copy-wa" title="Copia un mensaje con el link y las tareas pendientes para pegar en el grupo de WhatsApp">💬 Copiar mensaje para WhatsApp</button>' : ''}</div>
+      <div class="tw-grid">
+        <div><h4>Qué trabajamos</h4>${info && (info.chips.length || ov.title) ? `${ov.title ? `<p><b>${esc(ov.title)}</b></p>` : ''}<div class="chips">${info.chips.map(c => `<span class="chip accent">${esc(c)}</span>`).join('')}</div>` : '<p class="muted">Sin etapas activas esta semana.</p>'}</div>
+        <div><h4>Tareas pendientes${tasks.length ? '' : ''}</h4>${tasks.length ? `<div class="tw-tasks">${tasks.map(({ m, t }) => {
+          const late = t.due && t.due < P.today;
+          return `<label class="tw-task ${late ? 'late' : ''}"><input type="checkbox" class="check" data-task="${m.id}:${t.id}" ${ed || P.clientCanCheck() ? '' : 'disabled'}><span>${esc(t.text)}${t.owner ? ` <small>· ${esc(t.owner)}</small>` : ''}${t.due ? ` <small class="${late ? 'err' : ''}">· ${late ? 'vencida ' : ''}${D.short(t.due)}</small>` : ''}</span></label>`;
+        }).join('')}</div>` : '<p class="muted">No hay tareas pendientes. 👏</p>'}</div>
+      </div></section>`;
+  };
+  P.whatsappText = () => {
+    const d = st.data; const tasks = P.pendingTasks().slice(0, 3);
+    return `¡Hola equipo de ${d.client.name}! 👋\nLes dejo el plan de implementación actualizado: ${location.origin}/p/${st.id}\n${tasks.length ? `\nPendientes de esta semana:\n${tasks.map(({ t }) => `• ${t.text}${t.due ? ` (${D.short(t.due)})` : ''}`).join('\n')}\n\nCuando completen una tarea, pueden tildarla directamente en el plan ✅` : ''}\n¡Cualquier duda nos escriben! 🙌`;
   };
 
   // ---------- resumen ----------
@@ -296,13 +384,22 @@
     try { await P.api('/api/shares', { method: 'PATCH', body: { plan: st.id, email, returnNotes: ta.value } }); const h = st.handoffs.find(x => x.email === email); if (h) h.return_notes = ta.value; P.toast('Comentarios guardados'); } catch (err) { alert(err.message); }
   });
 
+  // Revenue expansions abiertas para este cliente (las trae la tarea de HubSpot). Solo equipo.
+  P.expansionsCard = () => {
+    const ex = st.expansions || []; if (!st.access || st.preview || st.printing || !ex.length) return '';
+    return `<details class="exp-card no-print" open><summary>💼 <b>Revenue expansions</b><span class="chip">${ex.length}</span><span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · desde HubSpot${ex[0].synced_at ? ` · actualizado ${new Date(ex[0].synced_at).toLocaleDateString('es-AR')}` : ''}</span></summary>
+      <table class="exp-t"><thead><tr><th>Oportunidad</th><th>Etapa</th><th>Apertura</th><th>AE (owner)</th><th>Monto</th><th>Actividad</th></tr></thead><tbody>
+      ${ex.map(x => `<tr><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.deal_name)}</a>` : esc(x.deal_name)}</td><td><span class="chip">${esc(x.stage || '')}</span></td><td>${x.opened_at ? D.short(x.opened_at) : '—'}</td><td>${esc(x.owner || '')}</td><td>${esc(x.amount || '—')}</td><td class="muted">${esc(x.last_activity || '')}</td></tr>`).join('')}
+      </tbody></table></details>`;
+  };
+
   P.hubspotCard = () => {
     const it = st.data.internal || {};
     const rl = it.redlist && P.editing() ? `<div class="rl-banner no-print">🚩 <b>Cliente en redlist</b>${it.redlistReason ? ` · ${esc(it.redlistReason)}` : ''}${it.redlistSince ? `<span class="muted"> · desde el ${new Date(it.redlistSince).toLocaleDateString('es-AR')}</span>` : ''} <span class="muted" style="margin-left:auto">Solo equipo Humand</span></div>` : '';
     const h = st.data.hubspot; if (!h || !P.editing() || (!h.stage && !h.kickoff && !h.ae)) return rl;
     const pilot = Number(h.pilot) > 0 ? `Sí · ${h.pilot} ${Number(h.pilot) === 1 ? 'mes' : 'meses'}` : 'No';
     const items = [['Etapa del deal', h.stage], ['Piloto', pilot], ['Account Executive', h.ae], ['Users', h.users], ['Add-ons', h.addons], ['CX Stage', h.cxStage], ['País', h.country], ['Onboarding Leader', h.leader]].filter(x => x[1]);
-    return `<details class="hs-card no-print"><summary><span>🟠 Deal de HubSpot</span>${items.slice(0, 5).map(([k, v]) => `<span class="chip">${esc(k)}: ${esc(v)}</span>`).join('')}<span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · importado ${h.importedAt ? new Date(h.importedAt).toLocaleDateString('es-AR') : ''}</span></summary>
+    return `<details class="hs-card no-print"><summary><span>🟠 Deal de HubSpot</span>${items.slice(0, 5).map(([k, v]) => `<span class="chip">${esc(k)}: ${esc(v)}</span>`).join('')}<span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · ${h.updatedAt ? 'actualizado ' + new Date(h.updatedAt).toLocaleDateString('es-AR') : 'importado ' + (h.importedAt ? new Date(h.importedAt).toLocaleDateString('es-AR') : '')} · para actualizar, tocá el botón de HubSpot en el deal</span></summary>
       <div class="hs-grid">${items.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
       ${h.kickoff ? `<h4>Información del kick-off (AE)</h4><div class="hs-kick">${esc(h.kickoff)}</div>` : ''}
       ${h.url ? `<a href="${esc(h.url)}" target="_blank" rel="noopener">Abrir el deal en HubSpot →</a>` : ''}</details>${rl}`;
@@ -345,17 +442,35 @@
 
   // ---------- Gantt ----------
   P.ganttSection = () => `
-    <div class="section-title"><h2>Cronograma de implementación</h2><span class="muted">· pasá el cursor sobre las barras para ver el detalle${P.editing() ? ' · arrastrá las barras para mover fechas y ⠿ para reordenar filas' : ''}</span></div>${P.clientCanCheck() && st.data.rows.length ? '<p class="client-hint no-print">☑ Tildá cada etapa cuando la completen. El equipo de Humand lo ve al instante; las fechas las actualiza el equipo.</p>' : ''}
+    <div class="section-title"><h2>Cronograma de implementación</h2>${P.editing() ? P.help('Arrastrá una barra para moverla o estirá sus bordes para cambiar la duración. ✎ edita la fila, ＋ agrega una nota de atraso o adelanto y ⤵ pasa el módulo a post-lanzamiento. Abajo: mover todo el plan, sumar semanas después del go-live y feriados.') : ''}<span class="muted">· pasá el cursor sobre las barras para ver el detalle${P.editing() ? ' · arrastrá las barras para mover fechas y ⠿ para reordenar filas' : ''}</span></div>${!P.editing() && !st.printing && st.data.rows.some(r => r.hc) ? '<p class="client-hint no-print">📘 Hacé clic en el nombre de cada módulo para ver su tutorial en el Help Center.</p>' : ''}${P.clientCanCheck() && st.data.rows.length ? '<p class="client-hint no-print">☑ Tildá cada etapa cuando la completen. El equipo de Humand lo ve al instante; las fechas las actualiza el equipo.</p>' : ''}
     <div class="gantt-card">
-      <div class="gantt-scroll" id="gscroll"><div class="gantt" id="gantt">${P.ganttInner()}</div></div>
+      ${P.useMobile() ? P.mobileList() : `<div class="gantt-scroll" id="gscroll"><div class="gantt" id="gantt">${P.ganttInner()}</div></div>`}
       ${P.ganttFooter()}
     </div>`;
+
+  // En el celular el cliente ve el cronograma como lista por semana (el Gantt no entra).
+  P.useMobile = () => !P.editing() && !st.printing && window.innerWidth < 700;
+  P.mobileList = () => {
+    const rows = st.data.rows.filter(r => r.start);
+    return `<div class="mlist">${P.weeks().map(w => {
+      const rs = rows.filter(r => r.start >= w.mon && r.start <= w.sun); // cada etapa aparece una vez, en la semana en que arranca
+      if (!rs.length) return '';
+      const cur = P.today >= w.mon && P.today <= w.sun;
+      return `<div class="mweek ${cur ? 'cur' : ''}"><div class="mw-h"><b>S${w.i}</b> ${D.range(w.mon, w.sun)}${cur ? ' <span class="chip ok">Esta semana</span>' : ''}</div>${rs.map(r => {
+        const stt = P.rowStatus(r); const nm = r.hc ? `<a href="${esc(r.hc)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name);
+        return `<label class="mrow ${r.done ? 'done' : ''}"><input type="checkbox" class="check" data-done="${r.id}" ${r.done ? 'checked' : ''} ${P.clientCanCheck() ? '' : 'disabled'}><span class="dot ${stt.k}"></span><span class="nm">${nm}</span><small>${D.short(r.start)}${r.end && r.end !== r.start ? ' – ' + D.short(r.end) : ''}</small></label>`;
+      }).join('')}</div>`;
+    }).join('')}</div>`;
+  };
 
   P.ganttInner = () => {
     const d = st.data; const { a, days } = P.range();
     const W = st.dayW; const LEFT = 250;
     const hol = P.show('showHolidays') ? P.holidays() : [];
     const holSet = new Map(hol.map(h => [h.date, h.name]));
+    const teamSet = new Map((P.show('showHolidays') ? P.teamHolidays() : []).filter(h => !holSet.has(h.date)).map(h => [h.date, h.name]));
+    const teamCountry = (window.CATALOG.COUNTRIES.find(c => c[0] === d.holidays.team?.country) || [, ''])[1];
+    const gl = d.dates.golive;
     const weeks = P.weeks();
     const letters = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
     const ed = P.editing();
@@ -366,8 +481,9 @@
     head += `</div><div class="g-dayrow">`;
     for (let i = 0; i < days; i++) {
       const s = D.add(a, i); const dw = i % 7;
-      const cls = [dw >= 5 ? 'we' : '', holSet.has(s) ? 'hol' : '', P.show('showToday') && s === P.today ? 'today' : ''].join(' ');
-      head += `<div class="g-day ${cls}" style="width:${W}px" ${holSet.has(s) ? `title="${esc(holSet.get(s))}"` : ''}>${W >= 10 ? letters[dw] : ''}</div>`;
+      const cls = [dw >= 5 ? 'we' : '', holSet.has(s) ? 'hol' : teamSet.has(s) ? 'hol-team' : '', P.show('showToday') && s === P.today ? 'today' : ''].join(' ');
+      const tip = holSet.has(s) ? `Feriado cliente: ${holSet.get(s)}` : teamSet.has(s) ? `Feriado equipo Humand (${teamCountry}): ${teamSet.get(s)}` : '';
+      head += `<div class="g-day ${cls}" style="width:${W}px" ${tip ? `title="${esc(tip)}"` : ''}>${W >= 10 ? letters[dw] : ''}</div>`;
     }
     head += `</div></div></div>`;
 
@@ -376,8 +492,10 @@
       const s = D.add(a, i);
       if (i % 7 === 0) cols += `<div class="g-col wk" style="left:${i * W}px;width:0"></div>`;
       if (holSet.has(s)) cols += `<div class="g-col hol" style="left:${i * W}px;width:${W}px"></div>`;
+      else if (teamSet.has(s)) cols += `<div class="g-col hol-team" style="left:${i * W}px;width:${W}px" title="${esc(teamSet.get(s))}"></div>`;
       else if (i % 7 >= 5) cols += `<div class="g-col we" style="left:${i * W}px;width:${W}px"></div>`;
     }
+    if (gl && gl >= a && D.diff(a, gl) < days - 1) cols += `<div class="g-post" style="left:${x(gl) + W}px;width:${(days - D.diff(a, gl) - 1) * W}px"><span>Post lanzamiento</span></div>`;
     if (P.show('showToday') && P.today >= a && D.diff(a, P.today) < days) cols += `<div class="g-today" style="left:${x(P.today) + W / 2 - 1}px"></div>`;
     cols += `</div>`;
 
@@ -398,14 +516,14 @@
         bars += `<div class="bar t-${r.type} ${outside ? 'outside' : ''} ${r.done ? 'done' : ''} ${showProg && stt.k === 'late' ? 'late' : ''} ${ed ? 'editable' : ''}" data-bar="${r.id}" style="${style}">
           ${ed && r.type !== 'golive' ? '<i class="rz l" data-rz="l"></i>' : ''}<span>${esc(r.label || '')}</span>${notes ? `<i class="nb">${notes}</i>` : ''}${ed && r.type !== 'golive' ? '<i class="rz r" data-rz="r"></i>' : ''}</div>`;
       }
-      const name = r.hc ? `<a href="${esc(r.hc)}" target="_blank" rel="noopener" title="Ver tutorial en el Help Center">${esc(r.name)}</a>` : esc(r.name);
+      const name = r.hc ? `<a class="hc" href="${esc(r.hc)}" target="_blank" rel="noopener" title="Ver tutorial en el Help Center">${esc(r.name)}</a>` : esc(r.name);
       return `<div class="g-row t-${r.type} ${r.done ? 'is-done' : ''}" data-row="${r.id}">
         <div class="g-left">
           ${ed ? '<span class="handle" title="Arrastrá para reordenar">⠿</span>' : ''}
           <input type="checkbox" class="check" data-done="${r.id}" ${r.done ? 'checked' : ''} ${ed || P.clientCanCheck() ? '' : 'disabled'} title="${r.done ? (r.doneBy === 'cliente' ? 'Completado · marcado por el cliente' : 'Completado') : ed || P.clientCanCheck() ? 'Marcar como completado' : 'Pendiente'}">
           ${showProg ? `<span class="dot ${stt.k}" title="${esc(stt.label)}"></span>` : ''}
           <span class="nm">${name}</span>${ed && r.done && r.doneBy === 'cliente' ? '<span class="by-client" title="Marcada por el cliente">cliente</span>' : ''}
-          ${ed ? `<span class="acts"><button class="icon-btn" data-note="${r.id}" title="Agregar nota (cambio de fecha, atraso, adelanto)">＋</button><button class="icon-btn" data-editrow="${r.id}" title="Editar">✎</button></span>` : ''}
+          ${ed ? `<span class="acts"><button class="icon-btn" data-note="${r.id}" title="Agregar nota (cambio de fecha, atraso, adelanto)">＋</button><button class="icon-btn" data-editrow="${r.id}" title="Editar">✎</button>${['module', 'integration', 'custom'].includes(r.type) ? `<button class="icon-btn" data-topost="${r.id}" title="Pasar a post-lanzamiento (sale del cronograma)">⤵</button>` : ''}</span>` : ''}
         </div>
         <div class="g-track" style="width:${days * W}px">${bars}</div>
       </div>`;
@@ -424,6 +542,9 @@
       <span><i style="background:var(--n-700)"></i>Hito</span>
       ${st.data.rows.some(r => r.type === 'integration') ? '<span><i style="background:repeating-linear-gradient(135deg,var(--accent) 0 4px,var(--accent-ink) 4px 8px)"></i>Integración</span>' : ''}
       <span><i style="background:var(--ok-600)"></i>Completado</span>
+      ${P.show('showProgress') ? '<span><i style="background:var(--err-500)"></i>Atrasado</span>' : ''}
+      ${P.show('showHolidays') ? `<span><i style="background:var(--err-100)"></i>Feriado cliente</span>${P.teamHolidays().length ? '<span><i style="background:#ece6fb"></i>Feriado equipo Humand</span>' : ''}` : ''}
+      ${st.data.dates.golive ? '<span><i style="background:repeating-linear-gradient(135deg,#f3f4f8 0 4px,#e6e8ef 4px 8px)"></i>Post lanzamiento</span>' : ''}
       ${P.show('showProgress') && P.show('showBaseline') ? '<span><i style="border:1.5px dashed var(--n-400);background:rgba(203,205,214,.18)"></i>Fecha original</span>' : ''}
       ${P.show('showToday') ? '<span><i style="width:2px;height:12px;border-radius:0;background:var(--err-500)"></i>Hoy</span>' : ''}
     </div>`;
@@ -431,11 +552,17 @@
       html += `<div class="g-foot"><b>📅 Feriados nacionales${country ? ` (${esc(country)})` : ''}</b>
         ${hol.map(h => `<span class="h"><i></i><b>${D.short(h.date)}</b> ${esc(h.name)}</span>`).join('') || '<span class="muted">Sin feriados en el período</span>'}
         ${P.hiddenForClient('showHolidays')}</div>`;
+      const th = P.teamHolidays().filter(h => h.date >= a && h.date <= b);
+      const tc = (window.CATALOG.COUNTRIES.find(c => c[0] === st.data.holidays.team?.country) || [, ''])[1];
+      if (th.length) html += `<div class="g-foot team"><b>📅 Feriados del equipo Humand${tc ? ` (${esc(tc)})` : ''}</b>${th.map(h => `<span class="h"><i></i><b>${D.short(h.date)}</b> ${esc(h.name)}</span>`).join('')}</div>`;
     }
     if (P.editing()) {
       html += `<div class="g-actions">
         <button class="btn sm ghost" data-act="add-row">＋ Agregar fila</button>
-        <button class="btn sm ghost" data-act="holidays">📅 Feriados y país</button>
+        <button class="btn sm ghost" data-act="move-plan">⇆ Mover todo el plan</button>
+        <button class="btn sm ghost" data-act="to-post">⤵ Pasar módulos a post-lanzamiento</button>
+        <span class="wk-ctl">Semanas después del go-live: <button class="btn sm ghost" data-act="weeks-del" ${(Number(st.data.settings.extraWeeks) || 0) ? '' : 'disabled'}>−</button><b>${Number(st.data.settings.extraWeeks) || 0}</b><button class="btn sm ghost" data-act="weeks-add">＋</button></span>
+        <button class="btn sm ghost" data-act="holidays">📅 Feriados</button>
         <button class="btn sm ghost" data-act="sort-rows">↕ Ordenar por fecha</button>
         <button class="btn sm quiet" data-act="rebase" title="Toma las fechas actuales como el plan original">Fijar fechas actuales como línea base</button>
       </div>`;
@@ -472,15 +599,17 @@
         if (!st.id) throw new Error('Link inválido');
         const [planRes, me] = await Promise.all([P.api(`/api/plan?id=${encodeURIComponent(st.id)}`), P.api('/api/me').catch(() => ({}))]);
         st.data = migrate(planRes.plan.data); st.updatedAt = planRes.plan.updated_at; st.canEdit = planRes.canEdit; st.access = planRes.access || null; st.ownerEmail = planRes.plan.owner_email || null;
-        st.user = me.user; st.config = me.config || {}; st.inbox = planRes.inbox || [];
+        st.user = me.user; st.config = me.config || {}; st.inbox = planRes.inbox || []; st.expansions = planRes.expansions || [];
+        P.snapshot();
         if (new URLSearchParams(location.search).has('cliente')) st.preview = true;
       }
       P.computeDayW();
       P.render();
       if (!SNAP && P.loadUpdates) P.loadUpdates();
-      if (P.editing() && !st.data.holidays.list.length && P.fetchHolidays) P.fetchHolidays(true);
+      if (P.editing() && (!st.data.holidays.list.length || !st.data.holidays.team) && P.fetchHolidays) P.fetchHolidays(true);
       if (P.editing() && P.loadReminders) P.loadReminders();
       if (P.editing() && st.inbox.length) P.importInbox();
+      try { const tt = localStorage.getItem('hu_toast'); if (tt) { localStorage.removeItem('hu_toast'); setTimeout(() => P.toast(tt, null, null, 6000), 400); } } catch {}
       if (P.loadHandoff) P.loadHandoff();
     } catch (e) {
       P.$('#app').innerHTML = `<div class="wrap" style="padding-top:80px"><div class="empty"><h3 style="margin-bottom:8px">No pudimos abrir el plan</h3>${esc(e.message)}</div></div>`;

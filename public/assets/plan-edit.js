@@ -100,8 +100,12 @@
 
   // ---------- clics ----------
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-act],[data-tab],[data-note],[data-editrow],[data-minuta],[data-delminuta],[data-remind],[data-hideupd],[data-editupd]');
+    if (!e.target.closest('.more-wrap')) document.querySelectorAll('.more-menu').forEach(m => m.hidden = true);
+    const t = e.target.closest('[data-act],[data-tab],[data-note],[data-editrow],[data-minuta],[data-delminuta],[data-remind],[data-hideupd],[data-editupd],[data-topost],[data-frompost]');
     if (!t) return;
+    if (t.closest('.more-menu')) t.closest('.more-menu').hidden = true;
+    if (t.dataset.topost && ed()) return toPost([t.dataset.topost]);
+    if (t.dataset.frompost && ed()) return fromPost(t.dataset.frompost);
     if (t.dataset.tab) { st.tab = t.dataset.tab; P.render(); window.scrollTo({ top: 0 }); return; }
     if (t.dataset.note) return openNote(t.dataset.note);
     if (t.dataset.editrow) return openRow(t.dataset.editrow);
@@ -122,6 +126,17 @@
       'new-minuta': () => openMinuta(null), digest: openDigest, 'add-update': () => openUpdate(null),
       reload: P.reloadFromServer, force: P.forceSave,
       'print-client': () => doPrint({ ...st.data.settings }),
+      more: () => { const m = t.parentElement.querySelector('.more-menu'); m.hidden = !m.hidden; },
+      undo: () => P.undo(),
+      'move-plan': openMovePlan,
+      'to-post': openToPost,
+      'weeks-add': () => { st.data.settings.extraWeeks = (Number(st.data.settings.extraWeeks) || 0) + 1; P.save(); P.computeDayW(); P.render(); },
+      'weeks-del': () => { st.data.settings.extraWeeks = Math.max(0, (Number(st.data.settings.extraWeeks) || 0) - 1); P.save(); P.computeDayW(); P.render(); },
+      'copy-wa': () => { const txt = P.whatsappText(); navigator.clipboard?.writeText(txt).then(() => P.toast('Mensaje copiado: pegalo en el grupo de WhatsApp'), () => prompt('Copiá el mensaje:', txt)); },
+      'send-reminder': () => P.openMailRequest({ kind: 'reminder' }),
+      'ded-add': () => { const ph = st.data.dedication.phases = st.data.dedication.phases || []; ph.push({ name: 'Nueva etapa', client: '', humand: '' }); P.save(); P.render(); },
+      'ded-del': () => { const ph = st.data.dedication.phases || []; if (!ph.length || !confirm(`¿Quitar la etapa "${ph[ph.length - 1].name}"?`)) return; ph.pop(); P.save(); P.render(); },
+      'copy-wa-min': () => { const txt = P.whatsappText(); navigator.clipboard?.writeText(txt).then(() => P.toast('Mensaje copiado'), () => prompt('Copiá el mensaje:', txt)); },
     };
     acts[a] && acts[a]();
   });
@@ -144,6 +159,8 @@
     const t = e.target; if (!ed() || !t.isContentEditable) return;
     const txt = t.innerText.trim();
     if (t.dataset.edit === 'weeklyText') st.data.summary.weeklyText = txt;
+    else if (t.dataset.goal) { st.data.goals[t.dataset.goal] = txt; t.classList.toggle('empty', !txt); }
+    else if (t.dataset.role) { const [k, f] = t.dataset.role.split('.'); st.data.dedication.roles = st.data.dedication.roles || {}; st.data.dedication.roles[k] = { ...(st.data.dedication.roles[k] || {}), [f]: txt }; }
     else if (t.dataset.ded) st.data.dedication[t.dataset.ded] = t.dataset.ded === 'percent' ? txt.replace(/[^\d]/g, '') : txt;
     else if (t.dataset.ph) { const [i, k] = t.dataset.ph.split('.'); st.data.dedication.phases[i][k] = txt; }
     else return;
@@ -151,6 +168,86 @@
   });
 
   P.bind = () => {};
+  // Ctrl/Cmd + Z fuera de un campo de texto = deshacer el último cambio del plan.
+  document.addEventListener('keydown', e => {
+    if (!ed() || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+    const a = document.activeElement; if (a && (a.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
+    e.preventDefault(); P.undo();
+  });
+
+  // ---------- mover todo el plan ----------
+  function openMovePlan() {
+    const d = st.data;
+    P.openLayer(`<div class="modal" role="dialog" aria-label="Mover todo el plan">
+      <header><h3>⇆ Mover todo el plan</h3><button class="icon-btn" data-x>✕</button></header>
+      <p class="muted" style="font-size:13px">Corre todas las etapas que todavía no están completadas. Las fechas originales quedan como barra punteada para que se vea el cambio.</p>
+      <div class="grid2"><label class="field"><span>Correr</span><input type="number" class="input" id="mv-n" value="7" step="1"></label>
+        <label class="field"><span>Unidad</span><select class="input" id="mv-u"><option value="1">días</option><option value="7" selected>semanas</option></select></label></div>
+      <p style="text-align:center;margin:0">o</p>
+      <label class="field"><span>Nueva fecha de go-live (corre todo lo pendiente la misma cantidad de días)</span><input type="date" class="input" id="mv-gl" value="${d.dates.golive || ''}"></label>
+      <label class="switch"><input type="checkbox" id="mv-done"> <span>Mover también las etapas completadas</span></label>
+      <label class="field"><span>Nota para el cliente (opcional)</span><input class="input" id="mv-note" placeholder="Ej.: Se corre una semana por cierre de liquidación."></label>
+      <footer><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Mover</button></footer></div>`, {
+      onMount: root => {
+        root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
+        root.querySelector('#mv-gl').oninput = () => { root.querySelector('#mv-n').value = ''; };
+        root.querySelector('[data-ok]').onclick = () => {
+          const gl = val(root, '#mv-gl');
+          let delta = Number(val(root, '#mv-n')) * Number(val(root, '#mv-u'));
+          if (!delta && gl && d.dates.golive) delta = D.diff(d.dates.golive, gl);
+          if (!delta) return alert('Indicá cuánto correr el plan o la nueva fecha de go-live.');
+          const all = root.querySelector('#mv-done').checked; const note = val(root, '#mv-note'); let n = 0;
+          d.rows.forEach(r => {
+            if (!r.start || (r.done && !all)) return;
+            const prev = { start: r.start, end: r.end || r.start };
+            r.start = D.add(r.start, delta); r.end = D.add(r.end || prev.start, delta); n++;
+            if (note) { r.notes = r.notes || []; r.notes.push({ id: uid(), date: P.today, kind: delta > 0 ? 'delay' : 'advance', text: note, public: true, author: userName(), from: prev, to: { start: r.start, end: r.end } }); }
+          });
+          const glRow = d.rows.find(r => r.type === 'golive'); if (glRow) d.dates.golive = glRow.start; else if (d.dates.golive) d.dates.golive = D.add(d.dates.golive, delta);
+          P.save(); P.closeLayer(); P.computeDayW(); P.render();
+          P.toast(`Se movieron ${n} etapas ${Math.abs(delta)} días ${delta > 0 ? 'para adelante' : 'para atrás'}. Si te equivocaste: ↶ Deshacer`);
+        };
+      },
+    });
+  }
+
+  // ---------- post-lanzamiento: sacar módulos del cronograma y volver a traerlos ----------
+  function toPost(ids) {
+    const d = st.data; const moved = [];
+    ids.forEach(id => { const i = d.rows.findIndex(r => r.id === id); if (i < 0) return; const [r] = d.rows.splice(i, 1); d.postRows.push({ ...r, movedAt: P.today }); moved.push(r.name); });
+    if (!moved.length) return;
+    P.save(); P.computeDayW(); P.render();
+    P.toast(moved.length === 1 ? `${moved[0]} pasó a post-lanzamiento` : `${moved.length} módulos pasaron a post-lanzamiento`, '↶ Deshacer', P.undo);
+  }
+  function fromPost(id) {
+    const d = st.data;
+    if (id.startsWith('key:')) {
+      const k = id.slice(4); const m = MODULES.find(x => x.key === k); if (!m) return;
+      const start = D.monday(D.add(P.today, 7)), end = D.add(start, 11);
+      d.stage2 = d.stage2.filter(x => x !== k);
+      d.rows.push({ id: uid(), type: 'module', key: m.key, name: m.name, cat: m.cat, hc: m.hc, label: 'Configuración', start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
+    } else {
+      const i = d.postRows.findIndex(r => r.id === id); if (i < 0) return;
+      const [r] = d.postRows.splice(i, 1); delete r.movedAt;
+      if (r.start && r.start < P.today && !r.done) { const len = D.diff(r.start, r.end || r.start); r.start = D.monday(D.add(P.today, 7)); r.end = D.add(r.start, len); }
+      const gi = d.rows.findIndex(x => x.type === 'golive'); d.rows.splice(gi >= 0 ? gi : d.rows.length, 0, r);
+    }
+    P.save(); P.computeDayW(); P.render(); P.toast('Volvió al cronograma. Revisá sus fechas.');
+  }
+  function openToPost() {
+    const rows = st.data.rows.filter(r => ['module', 'integration', 'custom'].includes(r.type));
+    if (!rows.length) return alert('No hay módulos en el cronograma.');
+    P.openLayer(`<div class="modal" role="dialog" aria-label="Pasar a post-lanzamiento">
+      <header><h3>⤵ Pasar a post-lanzamiento</h3><button class="icon-btn" data-x>✕</button></header>
+      <p class="muted" style="font-size:13px">Los módulos que elijas salen del cronograma y quedan en la sección "Post-lanzamiento" (abajo del Gantt). Desde ahí los volvés a traer cuando quieras.</p>
+      <div class="post-pick">${rows.map(r => `<label class="row" style="gap:8px"><input type="checkbox" class="check" value="${r.id}"> <span style="flex:1">${esc(r.name)}</span><small class="muted">${r.start ? D.short(r.start) : ''}</small></label>`).join('')}</div>
+      <footer><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Pasar a post-lanzamiento</button></footer></div>`, {
+      onMount: root => {
+        root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
+        root.querySelector('[data-ok]').onclick = () => { const ids = [...root.querySelectorAll('input:checked')].map(i => i.value); if (!ids.length) return; P.closeLayer(); toPost(ids); };
+      },
+    });
+  }
 
   // ---------- editar fila ----------
   function openRow(id) {
@@ -180,13 +277,14 @@
         <div style="flex:1"><p>${esc(n.text)}</p><div class="when">${D.dmy(n.date)}${n.author ? ' · ' + esc(n.author) : ''}${n.from ? ` · ${D.short(n.from.end)} → ${D.short(n.to?.end || '')}` : ''}${n.public === false ? ' · solo interno' : ''}</div></div>
         <button class="icon-btn" data-delnote="${n.id}">🗑</button></div>`).join('') || '<div class="muted" style="font-size:13px">Sin notas.</div>'}</div>
       <button class="btn ghost sm" data-addnote style="align-self:flex-start">＋ Agregar nota</button>
-      <footer><button class="btn danger" data-delrow>Eliminar fila</button><span style="flex:1"></span><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Guardar</button></footer>
+      <footer><button class="btn danger" data-delrow>Eliminar fila</button>${['module', 'integration', 'custom'].includes(r.type) ? '<button class="btn ghost" data-rowpost>⤵ Pasar a post-lanzamiento</button>' : ''}<span style="flex:1"></span><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Guardar</button></footer>
     </div>`, {
       center: false, onMount: root => {
         root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
         root.querySelector('[data-addnote]').onclick = () => { apply(root, r, true); openNote(r.id); };
         root.querySelector('[data-rebase-one]').onclick = ev => { ev.preventDefault(); apply(root, r, true); r.baseStart = r.start; r.baseEnd = r.end || r.start; P.save(); P.render(); openRow(r.id); };
         root.querySelectorAll('[data-delnote]').forEach(b => b.onclick = () => { r.notes = r.notes.filter(n => n.id !== b.dataset.delnote); P.save(); P.render(); openRow(r.id); });
+        root.querySelector('[data-rowpost]') && (root.querySelector('[data-rowpost]').onclick = () => { P.closeLayer(); toPost([r.id]); });
         root.querySelector('[data-delrow]').onclick = () => { if (!confirm(`¿Eliminar "${r.name}" del cronograma?`)) return; st.data.rows = st.data.rows.filter(x => x.id !== r.id); P.save(); P.closeLayer(); P.render(); };
         root.querySelector('[data-ok]').onclick = () => {
           const prev = { start: r.start, end: r.end || r.start };
@@ -266,12 +364,16 @@
   }
 
   // ---------- feriados ----------
+  // País del equipo Humand: se elige una vez (queda guardado en este navegador) y se suma a cada plan.
+  const teamCountry = () => { try { return localStorage.getItem('hu_team_country') || 'AR'; } catch { return 'AR'; } };
   P.fetchHolidays = async (silent) => {
     const { a, b } = P.range();
     const years = [...new Set([D.parse(a).getUTCFullYear(), D.parse(b).getUTCFullYear()])].join(',');
+    const h = st.data.holidays;
+    if (!h.team) h.team = { country: teamCountry(), list: [], hidden: [] };
     try {
-      const j = await P.api(`/api/holidays?country=${st.data.holidays.country}&years=${years}`);
-      st.data.holidays.list = j.holidays; P.save(); P.render();
+      const [j, t] = await Promise.all([P.api(`/api/holidays?country=${h.country}&years=${years}`), h.team.country && h.team.country !== h.country ? P.api(`/api/holidays?country=${h.team.country}&years=${years}`).catch(() => null) : null]);
+      h.list = j.holidays; if (t) h.team.list = t.holidays; if (silent) { P.save(false, true); P.snapshot(); } else P.save(); P.render();
       if (!silent) P.toast(j.source === 'fallback' ? 'Feriados cargados (lista de respaldo: revisalos)' : 'Feriados actualizados');
     } catch (e) { if (!silent) P.toast('No se pudieron cargar los feriados: ' + e.message); }
   };
@@ -281,7 +383,9 @@
     P.openLayer(`<div class="modal" role="dialog" aria-label="Feriados">
       <header><h3>Feriados del cronograma</h3><button class="icon-btn" data-x>✕</button></header>
       <div class="row"><label class="field" style="flex:1"><span>País del cliente</span><select class="input" id="h-country">${COUNTRIES.map(([k, v]) => `<option value="${k}" ${h.country === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="field" style="flex:1"><span>País del equipo Humand (el tuyo)</span><select class="input" id="h-team">${COUNTRIES.map(([k, v]) => `<option value="${k}" ${(h.team?.country || teamCountry()) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <button class="btn ghost" data-reload style="align-self:flex-end">Cargar feriados</button></div>
+      ${(h.team?.list || []).length && h.team.country !== h.country ? `<p class="muted" style="font-size:12px;margin:0">Feriados del equipo en el período: ${(h.team.list || []).filter(x => x.date >= a && x.date <= b).map(x => `${D.short(x.date)} ${esc(x.name)}`).join(' · ') || 'ninguno'}</p>` : ''}
       <p class="muted" style="font-size:13px">Destildá los que no quieras mostrar. También podés sumar días no laborables propios del cliente.</p>
       <div style="display:flex;flex-direction:column;gap:6px">${inRange.map(x => `<label class="row" style="gap:10px"><input type="checkbox" class="check" data-h="${x.date}" ${h.hidden.includes(x.date) ? '' : 'checked'}><b style="width:90px">${D.dmy(x.date)}</b><span style="flex:1">${esc(x.name)}</span>${x.custom ? `<button class="icon-btn" data-delh="${x.date}">🗑</button>` : ''}</label>`).join('') || '<div class="muted">No hay feriados en el período del plan.</div>'}</div>
       <h4>Agregar día no laborable</h4>
@@ -291,6 +395,7 @@
         root.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { P.closeLayer(); P.render(); });
         root.querySelector('#h-country').onchange = e => { h.country = e.target.value; st.data.client.country = e.target.value; h.list = []; P.fetchHolidays().then(openHolidays); };
         root.querySelector('[data-reload]').onclick = () => P.fetchHolidays().then(openHolidays);
+        root.querySelector('#h-team').onchange = e => { try { localStorage.setItem('hu_team_country', e.target.value); } catch {} h.team = { country: e.target.value, list: [], hidden: [] }; P.fetchHolidays().then(openHolidays); };
         root.querySelectorAll('[data-h]').forEach(c => c.onchange = () => { const d = c.dataset.h; h.hidden = h.hidden.filter(x => x !== d); if (!c.checked) h.hidden.push(d); P.save(); });
         root.querySelectorAll('[data-delh]').forEach(b => b.onclick = () => { h.custom = h.custom.filter(x => x.date !== b.dataset.delh); P.save(); openHolidays(); });
         root.querySelector('[data-addh]').onclick = () => { const date = val(root, '#h-date'), name = val(root, '#h-name'); if (!date || !name) return; h.custom.push({ date, name }); P.save(); openHolidays(); };
@@ -345,6 +450,7 @@
       <label class="field"><span>Pegá la minuta (Granola, Notion, Meet, mail…)</span><textarea class="input" id="m-raw" rows="6" placeholder="Resumen de la reunión…&#10;&#10;Próximos pasos:&#10;- Enviar estructura de áreas @Laura para el 15/10&#10;- Validar textos de bienvenida (Responsable: Martín)"></textarea></label>
       <div class="row"><button class="btn ghost sm" data-parse>✨ Detectar tareas en el texto</button><span class="muted" style="font-size:12px">Detecta viñetas, "Acción:", verbos (enviar, validar…), @responsable y fechas dd/mm.</span></div>
       <label class="field"><span>Resumen (lo ve el cliente)</span><textarea class="input" id="m-sum" rows="4">${esc(m.summary)}</textarea></label>
+      <label class="field"><span>Link de la grabación (Fathom · lo ve el cliente)</span><input class="input" id="m-url" value="${esc(m.url || '')}" placeholder="https://fathom.video/share/…"></label>
       <h4>Tareas</h4>
       <datalist id="contacts-dl">${contacts.map(c => `<option value="${esc(c.name)}">`).join('')}${st.data.humand?.name ? `<option value="${esc(st.data.humand.name)}">` : ''}</datalist>
       <div id="m-tasks" style="display:flex;flex-direction:column;gap:6px">${m.tasks.map(taskRow).join('') || '<div class="muted" style="font-size:13px">Sin tareas todavía.</div>'}</div>
@@ -352,7 +458,7 @@
       <footer><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Guardar minuta</button></footer></div>`, {
       onMount: root => {
         const collect = () => {
-          m.date = val(root, '#m-date'); m.title = val(root, '#m-title'); m.summary = root.querySelector('#m-sum').value;
+          m.date = val(root, '#m-date'); m.title = val(root, '#m-title'); m.summary = root.querySelector('#m-sum').value; m.url = val(root, '#m-url');
           root.querySelectorAll('[data-tid]').forEach(el => { const t = m.tasks.find(x => x.id === el.dataset.tid); el.querySelectorAll('[data-k]').forEach(i => t[i.dataset.k] = i.value.trim()); });
           m.tasks = m.tasks.filter(t => t.text);
           m.tasks.forEach(t => { const c = contacts.find(c => c.name && c.name.toLowerCase() === (t.owner || '').toLowerCase()); if (c && !t.email) t.email = c.email; });
@@ -371,7 +477,7 @@
           collect();
           if (existing) Object.assign(existing, m); else st.data.minutas.push(m);
           P.save(); P.closeLayer(); st.tab = 'minutas'; P.render();
-          if (m.tasks.some(t => !t.done && t.due)) P.toast('Minuta guardada', '🔔 Programar recordatorio', () => openReminder(m.id, null));
+          if (m.tasks.some(t => !t.done)) P.toast('Minuta guardada', '✉ Enviar recordatorio', () => P.openMailRequest({ kind: 'reminder', mid: m.id }));
           else P.toast('Minuta guardada');
         };
       },
@@ -383,7 +489,67 @@
   P.loadReminders = async () => {
     try { const j = await P.api(`/api/reminders?plan=${encodeURIComponent(st.id)}`); st.reminders = j.reminders || []; if (st.tab === 'minutas') P.render(); } catch { }
   };
-  function openReminder(mid, tid) {
+  function openReminder(mid, tid) { return P.openMailRequest({ kind: 'reminder', mid, tid }); }
+  // Recordatorio por mail SIN servidor de correo: queda en una cola y la tarea de Claude de cada persona lo arma
+  // en su Gmail, respondiendo en la cadena con el cliente (borrador, envío ya o programado).
+  P.firstNames = emails => { const cs = st.data.client.contacts || []; return [...new Set(emails.map(e => (cs.find(c => c.email === e)?.name || '').split(/[\s(]/)[0]).filter(Boolean))]; };
+  P.reminderBody = (tasks, to) => {
+    const names = P.firstNames(to); const me = userName() || '';
+    return `¡Hola${names.length ? ' ' + names.join(', ').replace(/, ([^,]*)$/, ' y $1') : ''}!\n\nLes comparto un recordatorio de las tareas pendientes del plan de implementación:\n\n${tasks.map(t => `• ${t.text}${t.owner ? ` (${t.owner}` : ''}${t.due ? `${t.owner ? ' · ' : ' ('}${D.short(t.due)}` : ''}${t.owner || t.due ? ')' : ''}`).join('\n')}\n\nPueden ver el plan completo y tildar las tareas a medida que las completan acá: ${location.origin}/p/${st.id}\n\n¡Gracias!${me ? '\n' + me : ''}`;
+  };
+  P.openMailRequest = async (o = {}) => {
+    const d = st.data; const contacts = (d.client.contacts || []).filter(c => c.email);
+    let reqs = [];
+    try { reqs = (await P.api(`/api/reminders?plan=${encodeURIComponent(st.id)}`)).requests || []; } catch {}
+    const all = d.minutas.flatMap(m => (m.tasks || []).filter(t => !t.done).map(t => ({ m, t })));
+    const pre = new Set((o.tid ? all.filter(x => x.t.id === o.tid) : o.mid ? all.filter(x => x.m.id === o.mid) : all).map(x => x.t.id));
+    const isHo = o.kind === 'handoff';
+    const toDef = isHo ? contacts.map(c => c.email) : [...new Set(all.filter(x => pre.has(x.t.id)).map(x => x.t.email).filter(Boolean))];
+    const to = toDef.length ? toDef : contacts.map(c => c.email);
+    const ccDef = [...new Set([...(o.cc || [])])];
+    const stTxt = { pending: '⏳ En cola', draft: '📝 Borrador en Gmail', processing: '✉ Enviando…', sent: '✅ Enviado', error: '⚠ Error', cancelled: 'Cancelado' };
+    const body0 = o.body || P.reminderBody(all.filter(x => pre.has(x.t.id)).map(x => x.t), to);
+    P.openLayer(`<div class="modal" style="width:min(720px,100%)" role="dialog" aria-label="Mail">
+      <header><h3>${isHo ? '🏖 Aviso de vacaciones al cliente' : '✉ Recordatorio por mail'}</h3><button class="icon-btn" data-x>✕</button></header>
+      <p class="muted" style="font-size:12px;margin:0">Se responde en tu cadena de mails con el cliente, desde tu Gmail. Lo arma tu tarea programada de Claude (corre cada hora en horario laboral).</p>
+      <label class="field"><span>Asunto de la cadena (el hilo que ya tenés con el cliente)</span><input class="input" id="q-thread" value="${esc(d.mailThread)}"></label>
+      ${!isHo && all.length ? `<details ${o.mid || o.tid ? '' : 'open'}><summary style="cursor:pointer;font-size:13px;font-weight:600">Tareas a recordar (${pre.size})</summary><div class="post-pick">${all.map(({ m, t }) => `<label class="row" style="gap:8px"><input type="checkbox" class="check" data-qt="${t.id}" ${pre.has(t.id) ? 'checked' : ''}><span style="flex:1">${esc(t.text)}</span><small class="muted">${t.owner ? esc(t.owner) + ' · ' : ''}${t.due ? D.short(t.due) : ''}</small></label>`).join('')}</div></details>` : ''}
+      <label class="field"><span>Para</span><input class="input" id="q-to" value="${esc(to.join(', '))}"></label>
+      ${contacts.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${contacts.map(c => `<button class="chip" data-addto="${esc(c.email)}" style="border:0;cursor:pointer">＋ ${esc(c.name || c.email)}</button>`).join('')}</div>` : '<p class="muted" style="font-size:12px;margin:0">Cargá los contactos del cliente en ⚙ Configurar para elegirlos con un clic.</p>'}
+      <label class="field"><span>CC</span><input class="input" id="q-cc" value="${esc(ccDef.join(', '))}" placeholder="opcional"></label>
+      <label class="field"><span>Mensaje</span><textarea class="input" id="q-body" rows="10">${esc(body0)}</textarea></label>
+      <div class="row" style="gap:14px;flex-wrap:wrap">
+        <label class="row" style="gap:6px"><input type="radio" name="q-mode" value="draft" checked> Guardar como borrador en mi Gmail</label>
+        <label class="row" style="gap:6px"><input type="radio" name="q-mode" value="send"> Enviar ahora</label>
+        <label class="row" style="gap:6px"><input type="radio" name="q-mode" value="schedule"> Programar</label>
+        <input type="datetime-local" class="input" id="q-at" style="width:220px" hidden>
+      </div>
+      ${reqs.length ? `<h4>Pedidos anteriores</h4><div class="req-list">${reqs.slice(0, 6).map(r => `<div class="row" style="gap:8px;font-size:12px"><span>${stTxt[r.status] || r.status}</span><span style="flex:1">${r.kind === 'handoff' ? 'Aviso de vacaciones' : 'Recordatorio'} → ${esc((r.to_emails || []).join(', '))}${r.send_at ? ` · programado ${new Date(r.send_at).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}${r.result ? ` · ${esc(r.result)}` : ''}</span>${r.status === 'pending' ? `<button class="btn sm ghost" data-cancel="${r.id}">Cancelar</button>` : ''}</div>`).join('')}</div>` : ''}
+      <footer><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Listo</button></footer></div>`, {
+      onMount: root => {
+        root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
+        root.querySelectorAll('input[name=q-mode]').forEach(r => r.onchange = () => { root.querySelector('#q-at').hidden = root.querySelector('input[name=q-mode]:checked').value !== 'schedule'; });
+        root.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => { const i = root.querySelector('#q-to'); const cur = i.value.split(/[,;\s]+/).filter(Boolean); if (!cur.includes(b.dataset.addto)) i.value = [...cur, b.dataset.addto].join(', '); });
+        root.querySelectorAll('[data-qt]').forEach(c => c.onchange = () => {
+          const sel = [...root.querySelectorAll('[data-qt]:checked')].map(x => x.dataset.qt);
+          root.querySelector('#q-body').value = P.reminderBody(all.filter(x => sel.includes(x.t.id)).map(x => x.t), root.querySelector('#q-to').value.split(/[,;\s]+/).filter(Boolean));
+        });
+        root.querySelectorAll('[data-cancel]').forEach(b => b.onclick = async () => { try { await P.api(`/api/reminders?plan=${encodeURIComponent(st.id)}&req=${b.dataset.cancel}`, { method: 'DELETE' }); P.toast('Pedido cancelado'); P.closeLayer(); } catch (e) { alert(e.message); } });
+        root.querySelector('[data-ok]').onclick = async () => {
+          const mode = root.querySelector('input[name=q-mode]:checked').value; const at = root.querySelector('#q-at').value;
+          if (mode === 'schedule' && !at) return alert('Elegí la fecha y hora de envío.');
+          const thread = val(root, '#q-thread'); if (thread && thread !== d.mailThread) { d.mailThread = thread; P.save(); }
+          try {
+            await P.api('/api/reminders', { method: 'POST', body: { plan: st.id, request: { kind: o.kind || 'reminder', thread, to: val(root, '#q-to'), cc: val(root, '#q-cc'), body: root.querySelector('#q-body').value, mode: mode === 'draft' ? 'draft' : 'send', sendAt: mode === 'schedule' ? new Date(at).toISOString() : null } } });
+            P.closeLayer();
+            P.toast(mode === 'draft' ? 'Listo: en menos de una hora lo vas a tener en Borradores de Gmail, dentro de la cadena.' : mode === 'send' ? 'Listo: se envía en la próxima pasada de tu tarea (menos de una hora).' : 'Listo: queda programado.', null, null, 6000);
+            if (o.onDone) o.onDone();
+          } catch (e) { alert(e.message); }
+        };
+      },
+    });
+  };
+  function openReminderOld(mid, tid) {
     const m = st.data.minutas.find(x => x.id === mid);
     const tasks = tid ? m.tasks.filter(t => t.id === tid) : m.tasks.filter(t => !t.done);
     const contacts = st.data.client.contacts || [];
@@ -571,6 +737,7 @@
           </div>
           <label class="switch hs-confirm"><input type="checkbox" id="s-cok"> <span>Confirmo que las credenciales están OK</span></label>
         </div>
+        <label class="switch"><input type="checkbox" id="s-mail" checked> <span><b>✉ Avisar al cliente por mail</b> en la cadena “${esc(st.data.mailThread)}”, con tu compañera en copia y la última minuta</span></label>
       </div>
       <div class="row" style="justify-content:flex-end"><button class="btn" data-share>Compartir</button></div>
       <h4 style="margin-top:8px">Con acceso</h4>
@@ -596,6 +763,12 @@
           }
           try {
             await P.api('/api/shares', { method: 'POST', body });
+            if (ho.checked && root.querySelector('#s-mail').checked) {
+              const colleague = who(email); const me = st.user?.name || '';
+              const mailBody = window.CATALOG.handoffMail(st.data, { from: body.from, until: body.until, colleague, me, link: `${location.origin}/p/${st.id}`, withMinuta: true });
+              P.toast(`Compartido con ${colleague}. Ahora revisá el mail para el cliente.`);
+              return P.openMailRequest({ kind: 'handoff', body: mailBody, cc: [email], onDone: () => P.loadHandoff && P.loadHandoff() });
+            }
             P.toast(`Compartido con ${who(email)}${st.config.mail ? ' · le llegó un aviso por mail' : ''}`); openShare(); P.loadHandoff && P.loadHandoff();
           } catch (e) { alert(e.message); }
         };
@@ -644,6 +817,7 @@
       <button class="btn ghost sm" data-addc style="align-self:flex-start">＋ Agregar contacto</button>
       <h4>Equipo Humand</h4>
       <label class="field"><span>Link del deal en HubSpot (solo equipo Humand)</span><input class="input" id="c-hslink" placeholder="https://app.hubspot.com/contacts/…" value="${esc(d.hubspot?.url || '')}"></label>
+      <label class="field"><span>Asunto de la cadena de mails con el cliente (de ahí se leen las minutas y ahí se responden los recordatorios)</span><input class="input" id="c-thread" value="${esc(d.mailThread || '')}" placeholder="${esc(d.client.name)} + Humand: Implementación"></label>
       <div class="grid2"><label class="field"><span>Responsable de implementación</span><input class="input" id="c-hname" value="${esc(d.humand?.name || '')}"></label><label class="field"><span>Mail</span><input class="input" id="c-hmail" value="${esc(d.humand?.email || '')}"></label></div>
       <h4>Fechas</h4>
       <div class="grid3"><label class="field"><span>Inicio</span><input type="date" class="input" id="c-start" value="${d.dates.start || ''}"></label><label class="field"><span>Go-live</span><input type="date" class="input" id="c-golive" value="${d.dates.golive || ''}"></label><label class="field"><span>Emisión del documento</span><input type="date" class="input" id="c-issued" value="${d.dates.issued || ''}"></label></div>
@@ -675,6 +849,7 @@
           const country = val(root, '#c-country'); const countryChanged = country !== d.holidays.country;
           d.holidays.country = country; d.client.country = country;
           d.humand = { name: val(root, '#c-hname'), email: val(root, '#c-hmail') };
+          const thr = val(root, '#c-thread'); if (thr) d.mailThread = thr;
           const hsl = val(root, '#c-hslink');
           if (hsl && !/^https:\/\/app[\w-]*\.hubspot\.com\//.test(hsl)) { alert('El link de HubSpot tiene que empezar con https://app.hubspot.com/'); return; }
           if (hsl || d.hubspot) d.hubspot = { ...(d.hubspot || {}), url: hsl };

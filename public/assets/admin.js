@@ -64,7 +64,8 @@
     $('#logout').onclick = () => { store.set('hu_token', null); boot(); };
     const tab = location.hash === '#traspasos' ? 'traspasos' : (store.get('hu_folder') || 'mine');
     $('#app').innerHTML = `<h1>Planes de implementación</h1><p class="lead">Creá el plan, compartí el link con el cliente y actualizalo desde la misma página: vos ves los controles de edición, el cliente no.</p>
-      <div class="row" style="margin-bottom:16px"><button class="btn" id="new">＋ Nuevo plan</button><a class="btn ghost" href="/hubspot" title="Instalá el botón para crear planes desde un deal de HubSpot">🟠 Desde HubSpot</a><input class="input" id="q" placeholder="Buscar cliente…" style="max-width:260px"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyrl"> 🚩 Solo redlist</label></div>
+      <div class="row" style="margin-bottom:16px"><button class="btn" id="new">＋ Nuevo plan</button><a class="btn ghost" href="/hubspot" title="Instalá el botón para crear planes desde un deal de HubSpot">🟠 Desde HubSpot</a><input class="input" id="q" placeholder="Buscar cliente…" style="max-width:260px"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyrl"> 🚩 Solo redlist</label><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyal"> ⚠ Solo con alertas</label></div>
+      <div id="alerts"></div>
       <nav class="folders" id="folders"></nav>
       <div id="list"><div class="muted">Cargando…</div></div>`;
     $('#new').onclick = () => wizard();
@@ -75,9 +76,21 @@
     folders.push(['traspasos', '🏖 Traspasos', []]);
     let cur = folders.find(f => f[0] === tab) ? tab : 'mine';
     const until = d => d ? ` hasta el ${new Date(d).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}` : '';
+    // Alertas de cada plan: tareas vencidas, etapas atrasadas, sin actualizar, go-live cerca, falta el objetivo.
+    const daysAgo = iso => Math.floor((Date.now() - new Date(iso)) / 864e5);
+    const alertsOf = p => {
+      const s = p.summary, out = [];
+      if (s.lateTasks) out.push(['err', `${s.lateTasks} ${s.lateTasks === 1 ? 'tarea vencida' : 'tareas vencidas'}`]);
+      if (s.lateRows) out.push(['err', `${s.lateRows} ${s.lateRows === 1 ? 'etapa atrasada' : 'etapas atrasadas'}`]);
+      const ago = daysAgo(p.updated_at); if (ago >= 14) out.push(['warn', `Sin actualizar hace ${ago} días`]);
+      if (s.golive) { const left = -daysAgo(s.golive + 'T12:00:00'); if (left >= 0 && left <= 14) out.push(['accent', left === 0 ? 'Go-live hoy' : `Go-live en ${left} días`]); }
+      if (s.noGoals) out.push(['', 'Falta el objetivo']);
+      return out;
+    };
     const cardHtml = (p, kind) => `
         <div class="pcard"><div class="stripe" style="background:${esc(p.summary.brandColor || '#496be3')}"></div>
           <h3>${esc(p.client_name)}${p.summary.redlist ? ` <span class="rl-chip" title="${esc(p.summary.redlistReason || 'En redlist')}">🚩 Redlist</span>` : ''}</h3>
+          ${alertsOf(p).length ? `<div class="alerts">${alertsOf(p).map(([c, t]) => `<span class="chip ${c}">${c === 'err' ? '⚠ ' : ''}${esc(t)}</span>`).join('')}</div>` : ''}
           ${p.summary.stage || Number(p.summary.pilot) > 0 ? `<div class="meta">${p.summary.stage ? `Deal: ${esc(p.summary.stage)}` : ''}${Number(p.summary.pilot) > 0 ? ` · Piloto ${esc(p.summary.pilot)} m` : ''}</div>` : ''}
           ${kind === 'shared' ? `<div class="sharetag">Compartido por ${esc(who(p.owner_email))} · ${p.share.role === 'view' ? 'solo ver' : 'puede editar'}${until(p.share.expires_at)}</div>` : ''}
           <div class="meta">${p.summary.golive ? `Go-live: ${D.long(p.summary.golive)}` : 'Sin fecha de go-live'}${kind !== 'mine' && p.summary.owner ? ` · ${esc(p.summary.owner)}` : ''}</div>
@@ -91,8 +104,10 @@
       if (cur === 'traspasos') return handoffView(res);
       const q = ($('#q').value || '').toLowerCase();
       const arr = folders.find(f => f[0] === cur)[2];
-      const onlyRl = $('#onlyrl')?.checked;
-      const list = arr.filter(p => (p.client_name.toLowerCase().includes(q) || (p.owner_email || '').includes(q)) && (!onlyRl || p.summary.redlist));
+      const onlyRl = $('#onlyrl')?.checked, onlyAl = $('#onlyal')?.checked;
+      const list = arr.filter(p => (p.client_name.toLowerCase().includes(q) || (p.owner_email || '').includes(q)) && (!onlyRl || p.summary.redlist) && (!onlyAl || alertsOf(p).some(a => a[0] === 'err' || a[0] === 'warn')));
+      const urgent = (cur === 'mine' ? res.mine : []).filter(p => alertsOf(p).some(a => a[0] === 'err'));
+      $('#alerts').innerHTML = urgent.length ? `<div class="alert-strip">⚠ <b>${urgent.length} ${urgent.length === 1 ? 'plan necesita' : 'planes necesitan'} atención:</b> ${urgent.map(p => `<a href="/p/${encodeURIComponent(p.id)}">${esc(p.client_name)}</a>`).join(' · ')}</div>` : '';
       const empty = { mine: 'Todavía no tenés planes. Creá el primero con “Nuevo plan”.', shared: 'Nadie te compartió planes por ahora. Cuando un compañero te comparta uno, aparece acá, separado de los tuyos.', team: 'No hay planes de otras personas.' }[cur];
       let html;
       if (!list.length) html = `<div class="empty">${arr.length ? 'No hay planes que coincidan.' : empty}</div>`;
@@ -107,7 +122,7 @@
         const j = await api('/api/plans', { method: 'POST', body: { duplicateOf: b.dataset.dup, name } }); location.href = `/p/${j.plan.id}`;
       });
     };
-    $('#q').oninput = draw; $('#onlyrl').onchange = draw; draw();
+    $('#q').oninput = draw; $('#onlyrl').onchange = draw; $('#onlyal').onchange = draw; draw();
   }
 
   // ---------- traspasos por vacaciones: tabla del equipo (reemplaza la planilla) ----------
@@ -169,6 +184,7 @@
         </div>
         <label class="switch hs-confirm"><input type="checkbox" id="hf-cok"> <span>Confirmo que las credenciales están OK</span></label>
       </div>
+      <label class="switch"><input type="checkbox" id="hf-mail" checked> <span><b>✉ Avisar a cada cliente por mail</b> en su cadena, con quien te cubre en copia y la última minuta. Quedan como <b>borradores en tu Gmail</b> para que los revises.</span></label>
       <p class="muted" style="font-size:12px;margin:8px 0">Tildá los planes que dejás a cargo de alguien. Q Users, estado, champion, integraciones, formato de reunión y links se completan solos con los datos de cada plan.</p>
       <datalist id="hf-people">${(cfg.people || []).map(e => `<option value="${esc(e)}">`).join('')}</datalist>
       <div class="ho-scroll"><table class="ho-table"><thead><tr><th></th><th>Cliente</th><th>Responsable a cargo</th><th>Prioridad</th><th>Info general</th><th>Cards asociadas</th></tr></thead><tbody>
@@ -200,7 +216,18 @@
           creds.pass = undefined; ok++;
         } catch (e) { errs.push(`${tr.querySelector('b').textContent}: ${e.message}`); }
       }
-      toast(`Traspaso armado: ${ok} ${ok === 1 ? 'plan compartido' : 'planes compartidos'}`);
+      let mails = 0;
+      if ($('#hf-mail').checked) for (const tr of rows) {
+        try {
+          const pr = (await api(`/api/plan?id=${encodeURIComponent(tr.dataset.plan)}`)).plan; const data = pr.data;
+          const to = (data.client?.contacts || []).map(c => c.email).filter(Boolean); if (!to.length) continue;
+          const email = tr.querySelector('.hf-resp').value.trim();
+          const body = window.CATALOG.handoffMail(data, { from, until, colleague: who(email), me: me.name, link: `${location.origin}/p/${pr.id}`, withMinuta: true });
+          await api('/api/reminders', { method: 'POST', body: { plan: pr.id, request: { kind: 'handoff', thread: data.mailThread || `${data.client.name} + Humand: Implementación`, to, cc: [email], body, mode: 'draft' } } });
+          mails++;
+        } catch (e) { errs.push(`${tr.querySelector('b').textContent} (mail): ${e.message}`); }
+      }
+      toast(`Traspaso armado: ${ok} ${ok === 1 ? 'plan compartido' : 'planes compartidos'}${mails ? ` · ${mails} ${mails === 1 ? 'mail' : 'mails'} al cliente en camino a tus borradores` : ''}`);
       if (errs.length) alert('No se pudieron compartir:\n' + errs.join('\n'));
       handoffView(res);
     };
@@ -232,15 +259,7 @@
 
   // ---------- nuevo plan ----------
   // ---------- importación desde HubSpot (botón de favoritos) ----------
-  const HS_KEYWORDS = {
-    desempeno: /desempe|performance|evaluaci[oó]n de (desempe|competencia)|successfactors/i, objetivos: /objetivo|okr|\bgoals?\b/i,
-    vacaciones: /vacaci|licencia|ausencia|time ?off/i, documentos: /legajo|recibo|documentos? personal/i, onboarding: /onboarding|inducci/i,
-    asistencia: /asistencia|fichaje|ficha(r|da)|control horario|time ?tracking|turnos/i, reconocimientos: /reconocim|kudos/i, px: /clima|engagement|people experience/i,
-    encuestas: /encuesta/i, muro: /\bmuro\b|comunicaci[oó]n interna|\bfeed\b/i, chats: /\bchats?\b/i, organigrama: /organigrama/i,
-    capacitacion: /capacitaci|learning|cursos?\b|formaci[oó]n/i, reclutamiento: /reclutam|\bats\b|selecci[oó]n de personal|b[uú]squedas/i,
-    servicios: /mesa de ayuda|service management|tickets?\b|gesti[oó]n de servicios/i, formularios: /formulario/i, eventos: /\beventos?\b/i,
-    librerias: /librer[ií]a|base de conocimiento|knowledge/i, noticias: /noticias|newsletter/i,
-  };
+  const HS_KEYWORDS = window.CATALOG.KEYWORDS;
   const dmyToIso = s => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s || '').trim()); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
   const countryCode = name => { const n = norm(name); const hit = COUNTRIES.find(([k, v]) => norm(v) === n || k.toLowerCase() === n); return hit ? hit[0] : ''; };
@@ -300,6 +319,7 @@
       <h3 style="font-size:16px;margin-top:8px">Contactos del cliente <span class="muted" style="font-weight:400;font-size:13px">(para recordatorios por mail · opcional)</span></h3>
       <div id="cts" style="display:flex;flex-direction:column;gap:6px">${w.contacts.map((c, i) => `<div class="row" style="gap:6px"><input class="input" data-c="${i}" data-f="name" value="${esc(c.name)}" placeholder="Nombre" style="flex:1"><input class="input" data-c="${i}" data-f="email" value="${esc(c.email)}" placeholder="mail" style="flex:1.4"><input class="input" data-c="${i}" data-f="role" value="${esc(c.role)}" placeholder="Rol" style="flex:.8"><button class="icon-btn" data-rmc="${i}">✕</button></div>`).join('')}</div>
       <button class="btn sm ghost" id="addc" style="align-self:flex-start">＋ Agregar contacto</button>
+      <label class="field" style="margin-top:8px"><span>Asunto de la cadena de mails con el cliente <span class="muted">(de ahí se cargan las minutas y ahí se responden los recordatorios)</span></span><input class="input" id="w-thread" value="${esc(w.thread || `${w.name} + Humand: Implementación`)}"></label>
       ${w.contactsFromHs ? `<label class="switch hs-confirm ${w.contactsOk ? 'ok' : ''}"><input type="checkbox" id="w-contacts-ok" ${w.contactsOk ? 'checked' : ''}> <span>Verifiqué los contactos que vienen de HubSpot (nombre, mail y rol)</span></label>` : ''}`;
     const read = () => {
       if (w.step === 1) { if ($('#w-country-ok')) w.countryOk = $('#w-country-ok').checked; w.name = $('#w-name').value.trim(); w.country = $('#w-country').value; w.start = $('#w-start').value; w.golive = $('#w-golive').value; w.color = $('#w-color').value; }
@@ -307,6 +327,7 @@
         document.querySelectorAll('[data-i]').forEach(i => w.integrations[i.dataset.i][i.dataset.f] = i.value.trim());
         document.querySelectorAll('[data-c]').forEach(i => w.contacts[i.dataset.c][i.dataset.f] = i.value.trim());
         if ($('#w-contacts-ok')) w.contactsOk = $('#w-contacts-ok').checked;
+        if ($('#w-thread')) w.thread = $('#w-thread').value.trim();
       }
     };
     const bind = () => {
@@ -324,6 +345,7 @@
           stage2Keys: MODULES.filter(m => w.stages[m.key] === 'e2').map(m => m.key),
           integrations: w.integrations.filter(i => i.name),
         });
+        data.mailThread = w.thread || `${w.name} + Humand: Implementación`;
         if (w.hs) { const { contacts, ...hsRest } = w.hs; data.hubspot = { ...hsRest, countryConfirmed: w.country, contactsConfirmed: !!w.contactsOk, importedAt: new Date().toISOString(), importedBy: me.email }; }
         $('#next').disabled = true;
         try { const j = await api('/api/plans', { method: 'POST', body: { data } }); location.href = `/p/${j.plan.id}`; }
@@ -362,8 +384,30 @@
     }
     if (!me) return loginView();
     let pending = null; try { pending = JSON.parse(store.get('hu_hs') || 'null'); } catch { } store.set('hu_hs', null);
-    if (pending) return wizard(pending);
+    if (pending) return fromHubspot(pending);
     listView();
+  }
+
+  // Botón de HubSpot: si el deal ya tiene plan, ofrece ACTUALIZAR sus datos (HubSpot es la fuente de la verdad);
+  // si no, abre el asistente para crearlo.
+  async function fromHubspot(hs) {
+    const deal = (/0-3\/(\d+)/.exec(hs.url || '') || [])[1];
+    let found = null;
+    if (deal) { try { const r = await api('/api/plans'); found = [...r.mine, ...r.shared, ...(r.team || [])].find(p => p.summary.hsDeal === deal); } catch {} }
+    if (!found) return wizard(hs);
+    if (!confirm(`El deal ya tiene plan: ${found.client_name}.\n\n¿Actualizar sus datos de HubSpot (etapa, piloto, AE, users, add-ons, kick-off y contactos nuevos)?\n\nCancelar = crear un plan nuevo igual.`)) return wizard(hs);
+    try {
+      const j = await api(`/api/plan?id=${encodeURIComponent(found.id)}`); const data = j.plan.data;
+      const { contacts, ...rest } = hs; const old = data.hubspot || {};
+      const changed = Object.keys(rest).filter(k => rest[k] && rest[k] !== old[k] && !['v', 'url'].includes(k));
+      data.hubspot = { ...old, ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v)), updatedAt: new Date().toISOString(), updatedBy: me.email };
+      const have = new Set((data.client.contacts || []).map(c => (c.email || c.name || '').toLowerCase()));
+      const add = (contacts || []).filter(c => !have.has((c.email || c.name || '').toLowerCase()));
+      if (add.length) data.client.contacts = [...(data.client.contacts || []), ...add.map(c => ({ name: c.name || '', email: c.email || '', role: c.role || '' }))];
+      await api(`/api/plan?id=${encodeURIComponent(found.id)}`, { method: 'PUT', body: { data, expectedUpdatedAt: j.plan.updated_at } });
+      store.set('hu_toast', `HubSpot actualizado: ${changed.length ? changed.length + ' datos cambiaron' : 'sin cambios en los datos'}${add.length ? ` · ${add.length} contacto(s) nuevo(s) para revisar` : ''}`);
+      location.href = `/p/${encodeURIComponent(found.id)}`;
+    } catch (e) { alert('No se pudo actualizar: ' + e.message); listView(); }
   }
   boot();
 })();

@@ -109,3 +109,41 @@ create table if not exists public.plan_inbox (
 );
 create index if not exists plan_inbox_plan_idx on public.plan_inbox (plan_id) where imported_at is null;
 alter table public.plan_inbox enable row level security;
+
+-- v7: pedidos de correo (recordatorios y aviso de vacaciones) que manda la tarea de Claude desde el Gmail de cada persona,
+--     y expansiones de HubSpot por plan (las carga la tarea "Seguimiento Revenue Expansion")
+create table if not exists public.mail_requests (
+  id uuid primary key default gen_random_uuid(),
+  plan_id text not null references public.plans(id) on delete cascade,
+  kind text not null,                 -- reminder | handoff
+  created_by text not null,           -- quien lo pidió: su tarea lo manda desde su Gmail
+  to_emails text[] not null default '{}',
+  cc_emails text[] not null default '{}',
+  thread_subject text not null,       -- asunto de la cadena con el cliente: se responde en ese hilo
+  body text not null,
+  mode text not null default 'draft', -- draft | send
+  send_at timestamptz,                -- si es "send" y tiene fecha, se manda a partir de esa fecha
+  status text not null default 'pending', -- pending | draft | sent | error | cancelled
+  result text,
+  created_at timestamptz not null default now(),
+  processed_at timestamptz
+);
+create index if not exists mail_requests_pending_idx on public.mail_requests (created_by) where status = 'pending';
+alter table public.mail_requests enable row level security;
+
+create table if not exists public.plan_expansions (
+  deal_id text primary key,
+  plan_id text references public.plans(id) on delete cascade,
+  company text,
+  deal_name text not null,
+  stage text,
+  amount text,
+  owner text,
+  opened_at date,
+  last_activity text,
+  url text,
+  synced_by text,
+  synced_at timestamptz not null default now()
+);
+create index if not exists plan_expansions_plan_idx on public.plan_expansions (plan_id);
+alter table public.plan_expansions enable row level security;

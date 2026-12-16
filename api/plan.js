@@ -1,5 +1,5 @@
 import { json, readBody, query, currentUser, methodNotAllowed } from './_lib/http.js';
-import { getPlan, updatePlan, archivePlan, accessFor, canEdit, addActivity, pendingInbox, markInbox } from './_lib/db.js';
+import { getPlan, updatePlan, archivePlan, accessFor, canEdit, addActivity, pendingInbox, markInbox, listExpansions } from './_lib/db.js';
 import { diffPlan } from './_lib/activity.js';
 
 // GET es público (link del cliente, solo lectura). Editar requiere ser dueño o tenerlo compartido con edición.
@@ -19,6 +19,8 @@ export default async function handler(req, res) {
         canEdit: canEdit(access), access,
         // Minutas nuevas que llegaron desde Fathom: el editor las suma al plan y las confirma al guardar.
         inbox: canEdit(access) ? (await pendingInbox(id).catch(() => [])).map(x => ({ id: x.id, kind: x.kind, payload: x.payload })) : undefined,
+        // Revenue expansions del cliente (HubSpot): solo para el equipo.
+        expansions: access ? await listExpansions(id).catch(() => []) : undefined,
       });
     }
     if (req.method === 'PATCH') return clientCheck(req, res, plan, access);

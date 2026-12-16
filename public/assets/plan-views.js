@@ -30,11 +30,14 @@
 
   // ---------- etapa 2 ----------
   V.stage2 = () => {
+    const ed = P.editing();
     const keys = st.data.stage2 || [];
-    if (!keys.length) return '';
     const mods = keys.map(k => MODULES.find(m => m.key === k)).filter(Boolean);
-    return `<div class="section-title"><h2>Post-lanzamiento</h2><span class="muted">· módulos a implementar en una segunda etapa</span></div>
-      <div class="row" style="gap:8px">${mods.map(m => `<a class="chip accent" style="text-decoration:none;padding:6px 12px;font-size:13px" href="${esc(m.hc)}" target="_blank" rel="noopener">${esc(m.name)}</a>`).join('')}</div>`;
+    const rows = st.data.postRows || [];
+    if (!mods.length && !rows.length) return ed ? `<div class="section-title"><h2>Post-lanzamiento</h2><span class="muted">· todavía vacío: usá ⤵ en una fila del cronograma o "Pasar módulos a post-lanzamiento" para mandar acá lo que se deja para después del go-live</span></div>` : '';
+    const chip = (name, hc, back) => `<span class="post-chip">${hc ? `<a href="${esc(hc)}" target="_blank" rel="noopener">${esc(name)}</a>` : esc(name)}${ed ? `<button class="icon-btn" data-frompost="${esc(back)}" title="Volver al cronograma">↩</button>` : ''}</span>`;
+    return `<div class="section-title"><h2>Post-lanzamiento</h2><span class="muted">· módulos a implementar en una segunda etapa${ed ? ' · ↩ los vuelve a poner en el cronograma' : ''}</span></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${rows.map(r => chip(r.name, r.hc, r.id)).join('')}${mods.map(m => chip(m.name, m.hc, 'key:' + m.key)).join('')}</div>`;
   };
 
   // ---------- reuniones: dedicación + agenda ----------
@@ -44,7 +47,9 @@
     if (P.show('showDedication')) {
       const dd = d.dedication;
       const ce = k => ed ? `contenteditable="true" data-ded="${k}"` : '';
-      html += `<div class="section-title"><h2>Estructura de trabajo y reuniones</h2>${P.hiddenForClient('showDedication')}</div>
+      const roles = dd.roles || {};
+      const role = (k, f, def) => `<${f === 'name' ? 'b' : 'div class="muted" style="font-size:12px"'} ${ed ? `contenteditable="true" data-role="${k}.${f}"` : ''}>${esc(roles[k]?.[f] || def)}</${f === 'name' ? 'b' : 'div'}>`;
+      html += `<div class="section-title"><h2>Estructura de trabajo y reuniones</h2>${ed ? P.help('Todo lo de esta tarjeta se edita haciendo clic en el texto: porcentaje, descripción, nombres de las etapas, roles y horas. Se guarda solo.') : ''}${ed ? '<span class="muted">· ✎ hacé clic en cualquier texto para editarlo</span>' : ''}${P.hiddenForClient('showDedication')}</div>
       <div class="card"><div class="dedic">
         <div><div class="big"><span ${ce('percent')}>${esc(dd.percent ?? 30)}</span>%</div><div class="muted">dedicación promedio</div></div>
         <div><h3 style="font-size:16px;margin-bottom:6px">Dedicación esperada del equipo ${esc(d.client.name)} durante la implementación</h3>
@@ -52,9 +57,10 @@
       </div>
       <div style="overflow-x:auto"><table class="dedic-t"><thead><tr><th>Rol</th>${(dd.phases || []).map((p, i) => `<th ${ed ? `contenteditable="true" data-ph="${i}.name"` : ''}>${esc(p.name)}</th>`).join('')}</tr></thead>
         <tbody>
-          <tr><td><b>Equipo ${esc(d.client.name)}</b><div class="muted" style="font-size:12px">Configura la plataforma con guía de Humand</div></td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.client"` : ''}>${esc(p.client)}</td>`).join('')}</tr>
-          <tr><td><b>Equipo Humand</b><div class="muted" style="font-size:12px">Capacitación, guía y soporte técnico</div></td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.humand"` : ''}>${esc(p.humand)}</td>`).join('')}</tr>
-        </tbody></table></div></div>`;
+          <tr><td>${role('client', 'name', `Equipo ${d.client.name}`)}${role('client', 'desc', 'Configura la plataforma con guía de Humand')}</td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.client"` : ''}>${esc(p.client)}</td>`).join('')}</tr>
+          <tr><td>${role('humand', 'name', 'Equipo Humand')}${role('humand', 'desc', 'Capacitación, guía y soporte técnico')}</td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.humand"` : ''}>${esc(p.humand)}</td>`).join('')}</tr>
+        </tbody></table></div>
+      ${ed ? '<div class="row no-print" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-act="ded-add">＋ Agregar etapa</button><button class="btn sm ghost" data-act="ded-del">− Quitar la última</button></div>' : ''}</div>`;
     }
     if (P.show('showAgenda')) {
       html += `<div class="section-title"><h2>Agenda semanal</h2><span class="muted">· cada reunión abre con 10 minutos de preguntas y dudas · hacé clic para desplegar</span>${P.hiddenForClient('showAgenda')}</div>
@@ -113,17 +119,32 @@
     const allTasks = list.flatMap(m => m.tasks || []);
     const done = allTasks.filter(t => t.done).length;
     let html = `<div class="section-title"><h2>Minutas y tareas</h2><span class="muted">· acuerdos de cada reunión y próximos pasos${allTasks.length ? ` · ${done}/${allTasks.length} tareas completadas` : ''}</span>${P.hiddenForClient('showMinutas')}
-      ${ed ? `<div class="actions no-print"><button class="btn sm ghost" data-act="digest">✉ Resumen semanal${d.settings.digest.on ? ' · activo' : ''}</button><button class="btn sm" data-act="new-minuta">＋ Nueva minuta</button></div>` : ''}</div>`;
+      ${ed ? `<div class="actions no-print"><button class="btn sm ghost" data-act="copy-wa-min" title="Mensaje con el link y las tareas pendientes para el grupo de WhatsApp">💬 Mensaje WhatsApp</button><button class="btn sm ghost" data-act="send-reminder" title="Arma el mail de recordatorio en tu cadena con el cliente">✉ Enviar recordatorio</button><button class="btn sm" data-act="new-minuta">＋ Nueva minuta</button></div>` : ''}</div>
+      ${ed ? `<p class="muted no-print" style="font-size:12px;margin:-6px 0 10px">Las minutas que mandás por mail en la cadena “${esc(d.mailThread)}” se cargan solas cada día (tarea programada). También podés pegar una con “＋ Nueva minuta”.</p>` : ''}`;
     if (list.length && allTasks.length && P.clientCanCheck()) html += `<p class="client-hint no-print">☑ Marcá tus tareas a medida que las completes. El equipo de Humand lo ve al instante.</p>`;
     if (!list.length) return html + `<div class="empty">${ed ? 'Pegá la minuta de la reunión y detectamos las tareas automáticamente. Después podés programar recordatorios por mail.' : 'Todavía no hay minutas cargadas.'}</div>`;
     html += `<div style="display:flex;flex-direction:column;gap:16px">${list.map(m => `
       <article class="minuta">
-        <header><div style="flex:1"><div class="row" style="gap:8px;margin-bottom:4px"><span class="chip accent">${m.date ? D.long(m.date) : 'Sin fecha'}</span></div><h3>${esc(m.title || 'Reunión')}</h3>${ed && m.url ? `<a class="src-link" href="${esc(m.url)}" target="_blank" rel="noopener">🎥 Ver en Fathom</a>` : ''}</div>
+        <header><div style="flex:1"><div class="row" style="gap:8px;margin-bottom:4px"><span class="chip accent">${m.date ? D.long(m.date) : 'Sin fecha'}</span></div><h3>${esc(m.title || 'Reunión')}</h3>${m.url ? `<a class="src-link" href="${esc(m.url)}" target="_blank" rel="noopener">🎥 Ver la grabación de la reunión</a>` : ''}</div>
           ${ed ? `<button class="icon-btn" data-minuta="${m.id}" title="Editar minuta">✎ Editar</button><button class="icon-btn" data-delminuta="${m.id}" title="Eliminar">🗑</button>` : ''}</header>
         ${m.summary ? `<div class="sum">${esc(m.summary)}</div>` : ''}
         ${(m.tasks || []).length ? `<div style="display:flex;flex-direction:column;gap:6px">${m.tasks.map(t => V.task(m, t)).join('')}</div>` : ''}
+        ${V.hcLinks(m)}
       </article>`).join('')}</div>`;
     return html;
+  };
+
+  // Links del Help Center de lo que se vio en la reunión: módulos nombrados en la minuta (o elegidos a mano).
+  const normTxt = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  V.minutaModules = m => {
+    if (Array.isArray(m.hcKeys)) return m.hcKeys.map(k => MODULES.find(x => x.key === k)).filter(Boolean);
+    const txt = [m.title, m.summary, ...(m.tasks || []).map(t => t.text)].join(' ');
+    const n = normTxt(txt); const KW = window.CATALOG.KEYWORDS || {};
+    return MODULES.filter(x => x.hc && (n.includes(normTxt(x.name.split(' (')[0])) || (KW[x.key] && KW[x.key].test(txt))));
+  };
+  V.hcLinks = m => {
+    const mods = V.minutaModules(m); if (!mods.length) return '';
+    return `<div class="hc-links"><b>📘 Para profundizar en el Help Center</b>${mods.map(x => `<a class="chip accent" href="${esc(x.hc)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join('')}</div>`;
   };
 
   V.task = (m, t) => {
