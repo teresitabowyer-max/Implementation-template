@@ -209,7 +209,9 @@
         <label class="switch hs-confirm"><input type="checkbox" id="hf-cok"> <span>Confirmo que las credenciales están OK</span></label>
       </div>
       <div class="mail-opt"><label class="switch"><input type="checkbox" id="hf-mail"> <span><b>✉ Avisar a cada cliente por mail</b> en su cadena, con quien te cubre en copia y la última minuta</span></label>
-        <div class="row" id="hf-when" style="gap:12px;flex-wrap:wrap;margin:6px 0 0 26px" hidden><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="now" checked> Dejarlos como borradores en mi Gmail para revisarlos</label><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="day"> Programar el envío para el día que me voy, 9 hs (se pueden cancelar desde cada plan)</label></div></div>
+        <div class="row" id="hf-when" style="gap:12px;flex-wrap:wrap;margin:6px 0 0 26px" hidden><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="now" checked> Dejarlos como borradores en mi Gmail para revisarlos</label><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="day"> Programar el envío para el día que me voy, 9 hs (se pueden cancelar desde cada plan)</label>
+          <button class="btn sm ghost" id="hf-prevbtn" type="button">👁 Ver y editar los mails</button></div>
+        <div id="hf-prev"></div></div>
       <p class="muted" style="font-size:12px;margin:8px 0">Tildá los planes que dejás a cargo de alguien. Q Users, estado, champion, integraciones, formato de reunión y links se completan solos con los datos de cada plan.</p>
       <datalist id="hf-people">${(cfg.people || []).map(e => `<option value="${esc(e)}">`).join('')}</datalist>
       <div class="ho-scroll"><table class="ho-table"><thead><tr><th></th><th>Cliente</th><th>Responsable a cargo</th><th>Prioridad</th><th>Info general</th><th>Cards asociadas</th></tr></thead><tbody>
@@ -222,7 +224,25 @@
       </tbody></table></div>
       <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn ghost" id="hf-cancel">Cancelar</button><button class="btn" id="hf-save">Compartir y armar la tabla</button></div></div>`;
     $('#hf-cancel').onclick = () => { $('#ho-form').innerHTML = ''; };
-    $('#hf-mail').onchange = () => { $('#hf-when').hidden = !$('#hf-mail').checked; };
+    $('#hf-mail').onchange = () => { $('#hf-when').hidden = !$('#hf-mail').checked; if (!$('#hf-mail').checked) $('#hf-prev').innerHTML = ''; };
+    // Vista previa de cada mail: a quién va (todos los de la cadena + quien cubre en copia) y el texto, editable.
+    const planCache = new Map();
+    const getPlan = async id => { if (!planCache.has(id)) planCache.set(id, (await api(`/api/plan?id=${encodeURIComponent(id)}`)).plan); return planCache.get(id); };
+    const mailFor = (pr, email) => window.CATALOG.handoffMail(pr.data, { from: $('#hf-from').value, until: $('#hf-noend').checked ? null : $('#hf-until').value, colleague: email ? who(email) : '[quien te cubre]', me: me.name, link: `${location.origin}/p/${pr.id}`, withMinuta: true });
+    $('#hf-prevbtn').onclick = async () => {
+      const rows = [...document.querySelectorAll('#ho-form tr[data-plan]')].filter(tr => tr.querySelector('.hf-on').checked);
+      if (!rows.length) return alert('Tildá al menos un plan.');
+      $('#hf-prev').innerHTML = '<div class="muted">Armando los mails…</div>';
+      const cards = [];
+      for (const tr of rows) {
+        const pr = await getPlan(tr.dataset.plan); const email = tr.querySelector('.hf-resp').value.trim();
+        const mp = pr.data.mailParticipants; const ppl = (mp?.emails || []).filter(e => e.toLowerCase() !== me.email.toLowerCase());
+        cards.push(`<div class="hf-mailcard" data-mplan="${esc(pr.id)}"><b>${esc(pr.data.client?.name || pr.client_name)}</b> <span class="muted">· cadena “${esc(pr.data.mailThread || '')}”</span>
+          <div class="rcpt"><div><b>Para:</b> ${ppl.length ? ppl.map(e => `<span class="chip">${esc(mp.names?.[e] ? `${mp.names[e]} <${e}>` : e)}</span>`).join(' ') : '<span class="muted">todas las personas que ya están en la cadena</span>'}</div>${email ? `<div><b>CC:</b> <span class="chip accent">${esc(email)}</span></div>` : ''}</div>
+          <textarea class="input hf-mbody" rows="8">${esc(mailFor(pr, email))}</textarea></div>`);
+      }
+      $('#hf-prev').innerHTML = cards.join('');
+    };
     $('#hf-noend').onchange = () => { $('#hf-until').disabled = $('#hf-noend').checked; };
     document.querySelectorAll('#ho-form .hf-resp').forEach(i => i.oninput = () => { if (i.value) i.closest('tr').querySelector('.hf-on').checked = true; });
     $('#hf-save').onclick = async () => {
@@ -246,10 +266,11 @@
       let mails = 0;
       if ($('#hf-mail').checked) for (const tr of rows) {
         try {
-          const pr = (await api(`/api/plan?id=${encodeURIComponent(tr.dataset.plan)}`)).plan; const data = pr.data;
+          const pr = await getPlan(tr.dataset.plan); const data = pr.data;
           const to = []; // vacío = responder a todos los que ya están en la cadena
           const email = tr.querySelector('.hf-resp').value.trim();
-          const body = window.CATALOG.handoffMail(data, { from, until, colleague: who(email), me: me.name, link: `${location.origin}/p/${pr.id}`, withMinuta: true });
+          const edited = document.querySelector(`.hf-mailcard[data-mplan="${CSS.escape(pr.id)}"] .hf-mbody`);
+          const body = edited ? edited.value : mailFor(pr, email);
           const sched = document.querySelector('input[name=hf-when]:checked').value === 'day' && from && from > D.today();
           await api('/api/reminders', { method: 'POST', body: { plan: pr.id, request: { kind: 'handoff', thread: data.mailThread || `${data.client.name} + Humand: Implementación`, to, cc: [email], body, mode: sched ? 'send' : 'draft', sendAt: sched ? new Date(`${from}T09:00:00-03:00`).toISOString() : null } } });
           mails++;

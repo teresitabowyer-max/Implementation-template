@@ -389,3 +389,6 @@ body.can-edit [contenteditable="true"]:focus { outline: 2px solid var(--hu-400);
 .ho-log li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
 @media (max-width: 700px) { .why-grid, .tr-grid { grid-template-columns: 1fr; } }
 .ho-notes > .row, .ho-notes .ho-log { width: 100%; }
+.mail-prev { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.rcpt { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.rcpt .chip { margin: 1px 0; }

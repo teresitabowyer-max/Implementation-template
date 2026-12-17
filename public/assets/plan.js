@@ -95,6 +95,8 @@
         n++;
       }
       if (x.kind === 'format' && pl.text) d.meetingFormat = pl.text;
+      // Personas que están en la cadena de mails del cliente (las lee la tarea "Minutas desde Gmail").
+      if (x.kind === 'participants' && Array.isArray(pl.emails)) { d.mailParticipants = { emails: pl.emails.slice(0, 40), names: pl.names || {}, at: pl.at || P.today, subject: pl.subject || '' }; if (pl.subject) d.mailThread = pl.subject; }
       // Objetivo y éxito que vinieron en la minuta: solo completan lo que está vacío (no pisan lo escrito a mano).
       if (x.kind === 'goals') { if (pl.objective && !d.goals.objective) d.goals.objective = pl.objective; if (pl.success && !d.goals.success) d.goals.success = pl.success; }
       if (x.kind === 'minuta' && pl.goals) { if (pl.goals.objective && !d.goals.objective) d.goals.objective = pl.goals.objective; if (pl.goals.success && !d.goals.success) d.goals.success = pl.goals.success; }
@@ -103,6 +105,14 @@
     st.inbox = [];
     if (n) P.toast(n === 1 ? 'Se sumó 1 minuta desde tus mails' : `Se sumaron ${n} minutas desde tus mails`);
     P.save(true, true); P.snapshot(); P.render();
+  };
+  // Destinatarios de "responder a todos" en la cadena (sin mí), para mostrarlos antes de mandar.
+  P.threadPeople = () => { const mp = st.data.mailParticipants; const me = (st.user?.email || '').toLowerCase(); return mp ? mp.emails.filter(e => e.toLowerCase() !== me) : []; };
+  P.recipientsHtml = (extraCc = []) => {
+    const mp = st.data.mailParticipants; const ppl = P.threadPeople(); const nm = e => mp?.names?.[e] ? `${mp.names[e]} <${e}>` : e;
+    return `<div class="rcpt"><div><b>Para:</b> ${ppl.length ? ppl.map(e => `<span class="chip">${esc(nm(e))}</span>`).join(' ') : '<span class="muted">todas las personas que ya están en la cadena</span>'}</div>
+      ${extraCc.filter(Boolean).length ? `<div><b>CC:</b> ${extraCc.filter(Boolean).map(e => `<span class="chip accent">${esc(e)}</span>`).join(' ')}</div>` : ''}
+      <small class="muted">${ppl.length ? `Según tu cadena “${esc(mp.subject || st.data.mailThread)}” al ${D.short(mp.at)}. Se responde a todos: si alguien nuevo se sumó, también le llega.` : 'Tu tarea “Minutas desde Gmail” carga la lista de la cadena; mientras tanto se responde a todos igual.'}</small></div>`;
   };
   P.forceSave = () => { st.conflict = null; doSave(true).then(P.render); };
   P.reloadFromServer = () => { const c = st.conflict; st.conflict = null; st.data = migrate(c.data); st.updatedAt = c.updated_at; st.undo = []; P.snapshot(); P.render(); };

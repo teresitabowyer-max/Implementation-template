@@ -515,7 +515,7 @@
       <label class="field"><span>Asunto de la cadena (el hilo que ya tenés con el cliente)</span><input class="input" id="q-thread" value="${esc(d.mailThread)}"></label>
       ${!isHo && all.length ? `<details ${o.mid || o.tid ? '' : 'open'}><summary style="cursor:pointer;font-size:13px;font-weight:600">Tareas a recordar (${pre.size})</summary><div class="post-pick">${all.map(({ m, t }) => `<label class="row" style="gap:8px"><input type="checkbox" class="check" data-qt="${t.id}" ${pre.has(t.id) ? 'checked' : ''}><span style="flex:1">${esc(t.text)}</span><small class="muted">${t.owner ? esc(t.owner) + ' · ' : ''}${t.due ? D.short(t.due) : ''}</small></label>`).join('')}</div></details>` : ''}
       <label class="field"><span>Para</span><input class="input" id="q-to" value="${esc(to.join(', '))}" placeholder="Vacío = responder a todos los que ya están en la cadena"></label>
-      ${contacts.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${contacts.map(c => `<button class="chip" data-addto="${esc(c.email)}" style="border:0;cursor:pointer">＋ ${esc(c.name || c.email)}</button>`).join('')}</div>` : ''}<p class="muted" style="font-size:12px;margin:0">Si dejás «Para» vacío, se responde a todas las personas que ya están en la cadena (responder a todos).</p>
+      ${contacts.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${contacts.map(c => `<button class="chip" data-addto="${esc(c.email)}" style="border:0;cursor:pointer">＋ ${esc(c.name || c.email)}</button>`).join('')}</div>` : ''}<div id="q-rcpt"></div>
       <label class="field"><span>CC</span><input class="input" id="q-cc" value="${esc(ccDef.join(', '))}" placeholder="opcional"></label>
       <label class="field"><span>Mensaje</span><textarea class="input" id="q-body" rows="10">${esc(body0)}</textarea></label>
       <div class="row" style="gap:14px;flex-wrap:wrap">
@@ -529,7 +529,9 @@
       onMount: root => {
         root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
         root.querySelectorAll('input[name=q-mode]').forEach(r => r.onchange = () => { root.querySelector('#q-at').hidden = root.querySelector('input[name=q-mode]:checked').value !== 'schedule'; });
-        root.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => { const i = root.querySelector('#q-to'); const cur = i.value.split(/[,;\s]+/).filter(Boolean); if (!cur.includes(b.dataset.addto)) i.value = [...cur, b.dataset.addto].join(', '); });
+        const rc = () => { const v = val(root, '#q-to'); root.querySelector('#q-rcpt').innerHTML = v ? '' : P.recipientsHtml(val(root, '#q-cc').split(/[,;\s]+/).filter(Boolean)); };
+        root.querySelector('#q-to').addEventListener('input', rc); root.querySelector('#q-cc').addEventListener('input', rc); rc();
+        root.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => { const i = root.querySelector('#q-to'); const cur = i.value.split(/[,;\s]+/).filter(Boolean); if (!cur.includes(b.dataset.addto)) i.value = [...cur, b.dataset.addto].join(', '); rc(); });
         root.querySelectorAll('[data-qt]').forEach(c => c.onchange = () => {
           const sel = [...root.querySelectorAll('[data-qt]:checked')].map(x => x.dataset.qt);
           root.querySelector('#q-body').value = P.reminderBody(all.filter(x => sel.includes(x.t.id)).map(x => x.t), root.querySelector('#q-to').value.split(/[,;\s]+/).filter(Boolean));
@@ -582,6 +584,8 @@
       <footer><button class="btn ghost" data-x>Cancelar</button><button class="btn" data-ok>Programar</button></footer></div>`, {
       onMount: root => {
         root.querySelectorAll('[data-x]').forEach(b => b.onclick = P.closeLayer);
+        const rc = () => { const v = val(root, '#q-to'); root.querySelector('#q-rcpt').innerHTML = v ? '' : P.recipientsHtml(val(root, '#q-cc').split(/[,;\s]+/).filter(Boolean)); };
+        root.querySelector('#q-to').addEventListener('input', rc); root.querySelector('#q-cc').addEventListener('input', rc); rc();
         root.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => { const i = root.querySelector('#r-to'); const cur = i.value.split(/[,;]/).map(s => s.trim()).filter(Boolean); if (!cur.includes(b.dataset.addto)) cur.push(b.dataset.addto); i.value = cur.join(', '); });
         root.querySelectorAll('[data-delrem]').forEach(b => b.onclick = async () => { await P.api(`/api/reminders?id=${b.dataset.delrem}&plan=${encodeURIComponent(st.id)}`, { method: 'DELETE' }); await P.loadReminders(); openReminder(mid, tid); });
         const btn = root.querySelector('[data-ok]');
@@ -725,8 +729,12 @@
       ['other', '📌', 'Otro motivo', 'Contás por qué y elegís si puede ver o editar.'],
     ];
     const peopleList = `<datalist id="s-people">${(cfg.people || []).map(e => `<option value="${esc(e)}">`).join('')}</datalist>`;
-    const mailBox = (id, label, sched) => `<div class="mail-opt"><label class="switch"><input type="checkbox" id="${id}"> <span><b>✉ ${label}</b> en la cadena “${esc(st.data.mailThread)}”. Lo revisás antes de que salga.</span></label>
-      ${sched ? `<div class="row mail-when" style="gap:12px;flex-wrap:wrap;margin:6px 0 0 26px" hidden><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="now"> Dejarlo listo ahora (borrador)</label><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="day" checked> Programarlo para el día que me voy, 9 hs</label></div>` : ''}</div>`;
+    const mailBox = (id, label, sched) => `<div class="mail-opt"><label class="switch"><input type="checkbox" id="${id}"> <span><b>✉ ${label}</b> en la cadena “${esc(st.data.mailThread)}”</span></label>
+      <div class="mail-prev" hidden>
+        <div class="mp-rcpt"></div>
+        <label class="field"><span>Mensaje (lo podés editar)</span><textarea class="input mp-body" rows="9"></textarea></label>
+        ${sched ? `<div class="row" style="gap:12px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="now"> Dejarlo como borrador en mi Gmail</label><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="day" checked> Programarlo para el día que me voy, 9 hs</label></div>` : `<div class="row" style="gap:12px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="now" checked> Dejarlo como borrador en mi Gmail</label><label class="row" style="gap:6px"><input type="radio" name="${id}-when" value="send"> Enviarlo ya</label></div>`}
+      </div></div>`;
     P.openLayer(`<div class="modal" role="dialog" aria-label="Compartir plan" style="width:min(640px,100%)">
       <header><h3>👥 Compartir el plan</h3><button class="icon-btn" data-x>✕</button></header>
       <p class="muted" style="font-size:13px;margin:0 0 6px">¿Por qué lo compartís?</p>
@@ -770,7 +778,23 @@
             ${mailBox('s-mail', 'Avisar al cliente por mail', true)}
             <p class="muted" style="font-size:12px;margin:4px 0">Quien te cubre deja una nota corta en el plan cada vez que pasa algo. El día que volvés te llega el resumen de cada cliente.</p>
             <div class="row" style="justify-content:flex-end"><button class="btn" data-go>Compartir</button></div></div>`;
-          const m = form.querySelector('#s-mail'); if (m) m.onchange = () => { const w = form.querySelector('.mail-when'); if (w) w.hidden = !m.checked; };
+          // Vista previa del mail al cliente: destinatarios (todos los de la cadena + quien cubre en copia) y texto editable.
+          const mbox = form.querySelector('#s-mail, #t-mail');
+          if (mbox) {
+            const prev = form.querySelector('.mail-prev'); const ta = prev.querySelector('.mp-body'); let edited = false;
+            ta.oninput = () => { edited = true; };
+            const refresh = () => {
+              const email = val(root, '#s-email'); const colleague = email ? who(email) : '[tu compañera]';
+              prev.querySelector('.mp-rcpt').innerHTML = P.recipientsHtml(email ? [email] : []);
+              if (edited) return;
+              ta.value = k === 'transfer'
+                ? window.CATALOG.transferMail(st.data, { colleague, me: st.user?.name || '', link: `${location.origin}/p/${st.id}` })
+                : window.CATALOG.handoffMail(st.data, { from: val(root, '#s-from') || null, until: root.querySelector('#s-noend')?.checked ? null : (val(root, '#s-until2') || null), colleague, me: st.user?.name || '', link: `${location.origin}/p/${st.id}`, withMinuta: true });
+            };
+            mbox.onchange = () => { prev.hidden = !mbox.checked; if (mbox.checked) refresh(); };
+            form.querySelectorAll('#s-email, #s-from, #s-until2, #s-noend').forEach(i => i.addEventListener('input', () => { if (mbox.checked) refresh(); }));
+            form.querySelector('#s-noend')?.addEventListener('change', () => { if (mbox.checked) refresh(); });
+          }
           const ne = form.querySelector('#s-noend'); if (ne) ne.onchange = () => { form.querySelector('#s-until2').disabled = ne.checked; };
           const go = form.querySelector('[data-go]'); if (go) go.onclick = () => submit(k);
           form.querySelector('#s-email')?.focus();
@@ -781,12 +805,13 @@
             if (k === 'transfer') {
               if (!confirm(`¿Traspasar ${st.data.client.name} a ${who(email)}? Pasa a ser su responsable.`)) return;
               await P.api('/api/shares', { method: 'POST', body: { plan: st.id, transferTo: email, note: val(root, '#t-note'), keep: val(root, '#t-keep') } });
+              let note = '';
               if (root.querySelector('#t-mail').checked) {
-                const body = window.CATALOG.transferMail(st.data, { colleague: who(email), me: st.user?.name || '', link: `${location.origin}/p/${st.id}` });
-                P.toast('Cliente traspasado. Revisá el mail de presentación.');
-                return P.openMailRequest({ kind: 'reminder', body, cc: [email], onDone: () => setTimeout(() => location.reload(), 800) });
+                const send = root.querySelector('input[name="t-mail-when"]:checked')?.value === 'send';
+                await P.api('/api/reminders', { method: 'POST', body: { plan: st.id, request: { kind: 'reminder', thread: st.data.mailThread, to: [], cc: [email], body: root.querySelector('#t-mail').closest('.mail-opt').querySelector('.mp-body').value, mode: send ? 'send' : 'draft' } } });
+                note = send ? ' · el mail sale en la próxima pasada de tu tarea' : ' · el mail queda en tus borradores de Gmail';
               }
-              P.toast('Cliente traspasado'); return setTimeout(() => location.reload(), 900);
+              P.toast('Cliente traspasado' + note, null, null, 5000); return setTimeout(() => location.reload(), 1500);
             }
             const body = { plan: st.id, email, reason: k };
             if (k === 'other') { const note = val(root, '#s-note'); if (!note) { alert('Contá brevemente el motivo.'); return root.querySelector('#s-note').focus(); } Object.assign(body, { role: val(root, '#s-role'), until: val(root, '#s-until') || null, reasonNote: note }); }
@@ -801,9 +826,10 @@
             await P.api('/api/shares', { method: 'POST', body });
             if (k === 'cover' && root.querySelector('#s-mail').checked) {
               const sched = root.querySelector('input[name="s-mail-when"]:checked')?.value === 'day' && body.from && body.from > today;
-              const mailBody = window.CATALOG.handoffMail(st.data, { from: body.from, until: body.until, colleague: who(email), me: st.user?.name || '', link: `${location.origin}/p/${st.id}`, withMinuta: true });
-              P.toast(`Compartido con ${who(email)}. Ahora revisá el mail para el cliente.`);
-              return P.openMailRequest({ kind: 'handoff', body: mailBody, cc: [email], mode: sched ? 'schedule' : 'draft', sendAt: sched ? `${body.from}T09:00` : null, onDone: () => P.loadHandoff && P.loadHandoff() });
+              const mailBody = root.querySelector('#s-mail').closest('.mail-opt').querySelector('.mp-body').value;
+              await P.api('/api/reminders', { method: 'POST', body: { plan: st.id, request: { kind: 'handoff', thread: st.data.mailThread, to: [], cc: [email], body: mailBody, mode: sched ? 'send' : 'draft', sendAt: sched ? new Date(`${body.from}T09:00:00-03:00`).toISOString() : null } } });
+              P.toast(`Compartido con ${who(email)} · ${sched ? `el mail al cliente sale el ${D.short(body.from)} a las 9` : 'el mail al cliente queda en tus borradores de Gmail'}`, null, null, 6000);
+              openShare(); P.loadHandoff && P.loadHandoff(); return;
             }
             P.toast(`Compartido con ${who(email)}${st.config.mail ? ' · le llegó un aviso por mail' : ''}`); openShare(); P.loadHandoff && P.loadHandoff();
           } catch (e) { alert(e.message); }
