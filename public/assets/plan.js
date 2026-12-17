@@ -310,6 +310,12 @@
     pop.style.top = `${r.bottom + window.scrollY + 6}px`; pop.style.left = `${Math.max(8, Math.min(r.left + window.scrollX - 12, window.innerWidth - 300))}px`;
   });
 
+  // ---------- bloques plegables (solo título hasta que se abren; se recuerda por persona) ----------
+  const foldKey = k => `hu_fold_${k}`;
+  P.foldOpen = k => { try { return localStorage.getItem(foldKey(k)) === '1'; } catch { return false; } };
+  P.fold = (k, summary, body, cls = '') => `<details class="fold ${cls}" data-fold="${k}" ${st.printing || P.foldOpen(k) ? 'open' : ''}><summary>${summary}</summary><div class="fold-body">${body}</div></details>`;
+  document.addEventListener('toggle', e => { const d = e.target; if (!d.matches || !d.matches('details[data-fold]')) return; try { localStorage.setItem(foldKey(d.dataset.fold), d.open ? '1' : '0'); } catch {} }, true);
+
   // ---------- objetivo y éxito de la implementación ----------
   P.goalsHtml = () => {
     const g = st.data.goals || {}; const ed = P.editing();
@@ -317,8 +323,10 @@
     const box = (k, icon, title, ph) => `<div class="goal"><h3>${icon} ${title}</h3>${ed
       ? `<p contenteditable="true" data-goal="${k}" data-placeholder="${esc(ph)}" class="${g[k] ? '' : 'empty'}">${esc(g[k] || '')}</p>`
       : `<p>${esc(g[k] || '—')}</p>`}</div>`;
-    return `<section class="goals">${box('objective', '🎯', 'Objetivo de la implementación', 'Ej.: Centralizar la comunicación interna y digitalizar las vacaciones de 700 colaboradores.')}${box('success', '🏁', 'Cómo vamos a medir el éxito', 'Ej.: 80% de activación en el primer mes y 100% de las solicitudes de vacaciones por Humand.')}
-      ${ed ? P.help('Lo completan en la kick-off o la discovery. Si lo escribís en la minuta que mandás por mail, se carga solo. El cliente lo ve arriba de todo.') : ''}</section>`;
+    const missing = !g.objective || !g.success;
+    return P.fold('goals', `🎯 <b>Objetivo y éxito de la implementación</b>${ed && missing ? '<span class="chip warn">sin completar</span>' : ''}`,
+      `<section class="goals">${box('objective', '🎯', 'Objetivo de la implementación', 'Ej.: Centralizar la comunicación interna y digitalizar las vacaciones de 700 colaboradores.')}${box('success', '🏁', 'Cómo vamos a medir el éxito', 'Ej.: 80% de activación en el primer mes y 100% de las solicitudes de vacaciones por Humand.')}
+      ${ed ? P.help('Lo completan en la kick-off o la discovery. Si lo escribís en la minuta que mandás por mail, se carga solo. El cliente lo ve arriba de todo.') : ''}</section>`, 'fold-goals');
   };
 
   // ---------- esta semana ----------
@@ -338,8 +346,9 @@
     const ago = lastClient ? Math.round((Date.now() - new Date(lastClient)) / 864e5) : null;
     if (!w && !tasks.length) return '';
     const msg = pct >= 100 ? '¡Plan completo! 🎉' : pct >= 50 ? `Llevan ${pct}% del plan 🎉` : pct > 0 ? `Llevan ${pct}% del plan 💪` : 'Arrancamos 🚀';
-    return `<section class="thisweek">
-      <div class="tw-head"><h2>📌 ${soon ? 'Arrancamos' : 'Esta semana'}${w ? ` <span class="muted">· S${w.i} · ${D.range(w.mon, w.sun)}</span>` : ''}</h2>${ed ? P.help('Es lo primero que ve el cliente al abrir el link: qué se trabaja esta semana y sus tareas pendientes.') : ''}
+    const late = tasks.filter(({ t }) => t.due && t.due < P.today).length;
+    return P.fold('thisweek', `📌 <b>${soon ? 'Arrancamos' : 'Esta semana'}</b>${w ? ` <span class="muted">· S${w.i} · ${D.range(w.mon, w.sun)}</span>` : ''}${tasks.length ? `<span class="chip ${late ? 'err' : ''}">${tasks.length} pendiente${tasks.length > 1 ? 's' : ''}${late ? ` · ${late} vencida${late > 1 ? 's' : ''}` : ''}</span>` : ''}`, `<section class="thisweek">
+      <div class="tw-head">${ed ? P.help('Es lo primero que ve el cliente al abrir el link: qué se trabaja esta semana y sus tareas pendientes.') : ''}
         <span class="tw-prog">${msg}${ago !== null ? ` · el cliente actualizó hace ${ago === 0 ? 'menos de un día' : ago === 1 ? '1 día' : ago + ' días'}` : ''}</span>
         ${ed ? '<button class="btn sm ghost no-print" data-act="copy-wa" title="Copia un mensaje con el link y las tareas pendientes para pegar en el grupo de WhatsApp">💬 Copiar mensaje para WhatsApp</button>' : ''}</div>
       <div class="tw-grid">
@@ -348,7 +357,7 @@
           const late = t.due && t.due < P.today;
           return `<label class="tw-task ${late ? 'late' : ''}"><input type="checkbox" class="check" data-task="${m.id}:${t.id}" ${ed || P.clientCanCheck() ? '' : 'disabled'}><span>${esc(t.text)}${t.owner ? ` <small>· ${esc(t.owner)}</small>` : ''}${t.due ? ` <small class="${late ? 'err' : ''}">· ${late ? 'vencida ' : ''}${D.short(t.due)}</small>` : ''}</span></label>`;
         }).join('')}</div>` : '<p class="muted">No hay tareas pendientes. 👏</p>'}</div>
-      </div></section>`;
+      </div></section>`, 'fold-week');
   };
   P.whatsappText = () => {
     const d = st.data; const tasks = P.pendingTasks().slice(0, 3);
@@ -387,7 +396,7 @@
   // Revenue expansions abiertas para este cliente (las trae la tarea de HubSpot). Solo equipo.
   P.expansionsCard = () => {
     const ex = st.expansions || []; if (!st.access || st.preview || st.printing || !ex.length) return '';
-    return `<details class="exp-card no-print" open><summary>💼 <b>Revenue expansions</b><span class="chip">${ex.length}</span><span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · desde HubSpot${ex[0].synced_at ? ` · actualizado ${new Date(ex[0].synced_at).toLocaleDateString('es-AR')}` : ''}</span></summary>
+    return `<details class="exp-card no-print" data-fold="exp" ${P.foldOpen('exp') ? 'open' : ''}><summary>💼 <b>Revenue expansions</b><span class="chip">${ex.length}</span><span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · desde HubSpot${ex[0].synced_at ? ` · actualizado ${new Date(ex[0].synced_at).toLocaleDateString('es-AR')}` : ''}</span></summary>
       <table class="exp-t"><thead><tr><th>Oportunidad</th><th>Etapa</th><th>Apertura</th><th>AE (owner)</th><th>Monto</th><th>Actividad</th></tr></thead><tbody>
       ${ex.map(x => `<tr><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.deal_name)}</a>` : esc(x.deal_name)}</td><td><span class="chip">${esc(x.stage || '')}</span></td><td>${x.opened_at ? D.short(x.opened_at) : '—'}</td><td>${esc(x.owner || '')}</td><td>${esc(x.amount || '—')}</td><td class="muted">${esc(x.last_activity || '')}</td></tr>`).join('')}
       </tbody></table></details>`;

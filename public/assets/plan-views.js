@@ -199,11 +199,20 @@
         <button class="btn sm ghost" data-act="add-update">＋ Agregar novedad o respuesta</button></div>` : ''}</div>`;
     if (ed && st.updatesState === 'unconfigured') html += `<div class="empty" style="margin-bottom:12px">La conexión con Notion todavía no está configurada (falta <code>NOTION_TOKEN</code>). Mientras tanto podés cargar novedades a mano.</div>`;
     if (st.updatesState === 'error' && ed) html += `<div class="empty" style="margin-bottom:12px">No pudimos leer Notion: ${esc(st.updatesError)}</div>`;
+    // filtro por módulo (lo usan el equipo y el cliente; no se guarda en el plan)
+    const modOf = u => u.notion ? (map.get(u.module) || u.module || 'General') : (u.module || 'General');
+    const all = [...manual.map(u => ({ ...u, notion: false })), ...notion.map(u => ({ ...u, notion: true }))];
+    const mods = [...new Set(all.map(modOf))].sort((a, b) => a.localeCompare(b, 'es'));
+    if (st.updMod && st.updMod !== '__soon' && !mods.includes(st.updMod)) st.updMod = '';
+    const sel = st.updMod || '';
+    const nFut = all.filter(u => u.notion && u.date > P.today).length;
+    if (mods.length > 1 || nFut) html += `<div class="upd-filter no-print"><button class="chip-btn ${!sel ? 'on' : ''}" data-updmod="">Todos <small>${all.length}</small></button>${mods.map(m => `<button class="chip-btn ${sel === m ? 'on' : ''}" data-updmod="${esc(m)}">${esc(m)} <small>${all.filter(u => modOf(u) === m).length}</small></button>`).join('')}${nFut ? `<button class="chip-btn ${sel === '__soon' ? 'on' : ''}" data-updmod="__soon">🔜 Próximamente <small>${nFut}</small></button>` : ''}</div>`;
+    const pass = u => !sel || (sel === '__soon' ? (u.notion && u.date > P.today) : modOf(u) === sel);
     const cards = [];
-    manual.forEach(u => cards.push(`<div class="upd">
+    manual.filter(u => pass({ ...u, notion: false })).forEach(u => cards.push(`<div class="upd">
       <div class="mod">${esc(u.module || 'General')}</div><h4>${esc(u.title)}</h4><p>${esc(u.desc || '')}</p>
       <div class="ft"><span class="chip ${statusCls(u.status || '')}">${esc(u.status || 'Disponible')}</span>${ed ? `<button class="icon-btn" data-editupd="${u.id}" style="margin-left:auto">✎</button>` : ''}</div></div>`));
-    notion.forEach(u => {
+    notion.filter(u => pass({ ...u, notion: true })).forEach(u => {
       const future = u.date && u.date > P.today;
       const link = u.url && !/notion\.(so|site)/.test(u.url) ? `<a href="${esc(u.url)}" target="_blank" rel="noopener">Ver más →</a>` : '';
       cards.push(`<div class="upd ${hidden.has(u.id) ? 'hidden-item' : ''}">
@@ -212,10 +221,16 @@
         <div class="ft"><span class="chip ${future ? 'info' : 'ok'}">${future ? 'Próximamente · ' + D.short(u.date) : 'Disponible · ' + D.short(u.date)}</span>${u.type === 'Gran lanzamiento' ? '<span class="chip accent">★ Gran lanzamiento</span>' : ''}${link}</div></div>`);
     });
     if (st.updatesState === 'loading' && !cards.length) return html + '<div class="empty">Buscando novedades en Notion…</div>';
-    if (!cards.length) return html + `<div class="empty">No hay novedades recientes para los módulos de este plan.</div>` + syncNote();
-    return html + `<div class="upd-grid">${cards.join('')}</div>${ed ? '<p class="muted no-print" style="font-size:12px;margin-top:10px">Fuente: Notion · Humand Product Updates. Usá 👁 para ocultar al cliente lo que no aplica.</p>' : ''}${syncNote()}`;
+    if (!cards.length) return html + `<div class="empty">${sel ? 'No hay novedades con este filtro.' : 'No hay novedades recientes para los módulos de este plan.'}</div>` + syncNote();
+    return html + `<div class="upd-grid">${cards.join('')}</div>${ed ? '<p class="muted no-print" style="font-size:12px;margin-top:10px">Fuente: Notion · Humand Features. Usá 👁 para ocultar al cliente lo que no aplica.</p>' : ''}${syncNote()}`;
   };
 })();
+
+// ---------- filtro de novedades por módulo ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-updmod]'); if (!b || !window.P) return;
+  window.P.st.updMod = b.dataset.updmod; window.P.render();
+});
 
 // ---------- el cliente tilda sus tareas (minutas y etapas del Gantt; no cambia fechas ni textos) ----------
 document.addEventListener('change', async e => {

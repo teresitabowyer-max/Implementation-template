@@ -351,3 +351,20 @@ body.can-edit [contenteditable="true"]:focus { outline: 2px solid var(--hu-400);
   .summary, .kpis { grid-template-columns: 1fr 1fr; }
 }
 @media print { .thisweek, .help, .more-wrap { display: none !important; } }
+
+/* ---------- bloques plegables ---------- */
+.fold { margin: 14px 0 0; border: 1px solid var(--line); background: #fff; border-radius: var(--r-m); padding: 10px 14px; }
+.fold > summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; cursor: pointer; font-size: 14px; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: '▸'; color: var(--text-3, #8d8c9f); transition: transform .15s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold.fold-week { background: linear-gradient(180deg, var(--hu-50), #fff); border-color: var(--hu-100); }
+.fold .goals { margin-top: 12px; }
+.fold .thisweek { margin-top: 8px; background: none; border: 0; padding: 0; }
+.fold-week .tw-head { justify-content: flex-end; }
+@media print { .fold.fold-week { display: none !important; } }
+.upd-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+.chip-btn { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; color: var(--text-2); }
+.chip-btn small { color: var(--text-3, #8d8c9f); margin-left: 2px; }
+.chip-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip-btn.on small { color: rgba(255,255,255,.8); }
