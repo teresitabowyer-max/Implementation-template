@@ -372,26 +372,59 @@
     try { const r = await P.api(`/api/shares?plan=${encodeURIComponent(st.id)}`); st.handoffs = (r.shares || []).filter(x => x.handoff && (!x.expires_at || x.expires_at > new Date(Date.now() - 14 * 864e5).toISOString())); if (st.handoffs.length && st.tab === 'plan') P.render(); } catch {}
   };
   P.handoffCard = () => {
-    if (SNAP || !st.access || st.preview || st.printing || !(st.handoffs || []).length) return '';
+    if (SNAP || !st.access || st.preview || st.printing) return '';
     const f = d => d ? new Date(d.length === 10 ? `${d}T12:00:00` : d).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }) : '';
-    return st.handoffs.map(h => {
+    const name = e => (e || '').split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+    let html = '';
+    // Traspaso definitivo: nota para quien recibe el cliente (se ve hasta que la cierra).
+    const tr = st.data.internal?.transfer;
+    if (tr && !tr.dismissed && st.access === 'owner' && tr.to === st.user?.email) {
+      const d = st.data; const pend = P.pendingTasks().slice(0, 6); const last = [...d.minutas].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+      const all = d.rows.filter(r => r.type !== 'group'); const pct = all.length ? Math.round(all.filter(r => r.done).length / all.length * 100) : 0;
+      html += `<div class="tr-card no-print"><div class="row" style="gap:8px;align-items:center"><b>📦 ${esc(tr.fromName || name(tr.from))} te pasó este cliente</b><span class="muted" style="font-size:12px">${f(tr.at)}</span><button class="btn sm ghost" data-trdone style="margin-left:auto">Listo, ya lo leí</button></div>
+        ${tr.note ? `<p class="tr-note">“${esc(tr.note)}”</p>` : ''}
+        <div class="tr-grid"><div><h5>Estado</h5><p>${pct}% del plan · go-live ${d.dates?.golive ? D.short(d.dates.golive) : 'sin fecha'}${d.internal?.redlist ? ' · 🚩 redlist' : ''}</p></div>
+        <div><h5>Contactos</h5><p>${(d.client.contacts || []).filter(c => c.name || c.email).map(c => esc(c.name || c.email) + (c.role ? ` <small class="muted">(${esc(c.role)})</small>` : '')).join(' · ') || '—'}</p></div>
+        <div><h5>Última reunión</h5><p>${last ? `${D.short(last.date)} · ${esc(last.title || '')}` : '—'}</p></div>
+        <div><h5>Tareas pendientes</h5><p>${pend.length ? pend.map(({ t }) => `• ${esc(t.text)}${t.due ? ` <small class="muted">${D.short(t.due)}</small>` : ''}`).join('<br>') : 'Ninguna'}</p></div></div></div>`;
+    }
+    const hs = st.handoffs || [];
+    html += hs.map(h => {
       const mine = h.email === st.user?.email, owner = st.access === 'owner';
       const ended = h.expires_at && h.expires_at < new Date().toISOString();
-      const who = (h.email || '').split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
-      return `<details class="ho-card no-print" ${mine || owner ? 'open' : ''}><summary>🏖 <b>Traspaso por vacaciones</b><span class="chip">${mine ? 'Lo cubrís vos' : `Cubre ${esc(who)}`}</span><span class="chip">${h.starts_at ? `${f(h.starts_at)} → ` : 'hasta '}${f(h.expires_at)}${ended ? ' · terminó' : ''}</span>${h.priority ? `<span class="chip ${h.priority === 'Alta' ? 'err' : ''}">Prioridad ${esc(h.priority)}</span>` : ''}<span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · <a href="/#traspasos">ver tabla</a></span></summary>
+      const log = Array.isArray(h.log) ? h.log : [];
+      const days = log.length ? Math.floor((Date.now() - new Date(log[log.length - 1].at)) / 864e5) : null;
+      const canNote = (mine || owner) && !ended;
+      return `<details class="ho-card no-print" ${mine && !ended ? 'open' : ''}><summary>🏖 <b>${mine ? `Cubrís a ${esc(name(h.created_by))}` : `Te cubre ${esc(name(h.email))}`}</b><span class="chip">${h.starts_at ? `${f(h.starts_at)} → ` : ''}${h.expires_at ? f(h.expires_at) : 'sin fecha de vuelta'}${ended ? ' · terminó' : ''}</span>${h.priority ? `<span class="chip ${h.priority === 'Alta' ? 'err' : ''}">Prioridad ${esc(h.priority)}</span>` : ''}${mine && !ended ? `<span class="chip ${days === null || days >= 7 ? 'warn' : 'ok'}">${days === null ? 'Todavía sin notas' : days === 0 ? 'Nota de hoy ✓' : `Última nota hace ${days} d`}</span>` : `<span class="chip">${log.length} ${log.length === 1 ? 'nota' : 'notas'}</span>`}<span class="muted" style="margin-left:auto;font-size:11px">Solo equipo Humand · <a href="/#traspasos">Traspasos</a></span></summary>
         <div class="ho-grid">
-          ${h.info ? `<div><h5>Info general</h5><p>${esc(h.info)}</p></div>` : ''}
+          ${h.info ? `<div><h5>Contexto que dejó ${esc(name(h.created_by))}</h5><p>${esc(h.info)}</p></div>` : ''}
           ${h.cards ? `<div><h5>Cards asociadas</h5><p>${esc(h.cards)}</p></div>` : ''}
-          ${h.format ? `<div><h5>Formato sugerido</h5><p>${esc(h.format)}</p></div>` : ''}
-          <div class="ho-notes"><h5>Comentarios para la vuelta</h5>${mine || owner ? `<textarea class="input" rows="3" data-ho-notes="${esc(h.email)}" placeholder="Qué pasó mientras no estaba, qué quedó pendiente…">${esc(h.return_notes || '')}</textarea><button class="btn sm" data-ho-save="${esc(h.email)}">Guardar comentarios</button>` : `<p>${esc(h.return_notes || '—')}</p>`}</div>
+          ${h.format ? `<div><h5>Formato de reunión</h5><p>${esc(h.format)}</p></div>` : ''}
+          <div class="ho-notes"><h5>📝 Bitácora de la cobertura</h5>
+            ${canNote ? `<div class="row" style="gap:6px"><input class="input" data-ho-log="${esc(h.email)}" placeholder="¿Qué pasó? Ej.: Reunión ok, avanzaron con la carga de usuarios. Pidieron mover el go-live." style="flex:1"><button class="btn sm" data-ho-logadd="${esc(h.email)}">Guardar nota</button></div>
+              <div class="ho-quick">${['Reunión ok, sin novedades', 'No hubo reunión esta semana', 'El cliente no respondió', 'Avanzaron según el plan'].map(q => `<button class="chip" data-ho-quick="${esc(h.email)}" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''}
+            ${log.length ? `<ul class="ho-log">${[...log].reverse().map(l => `<li><span class="muted">${f(l.at)} · ${esc(name(l.by))}</span> ${esc(l.text)}</li>`).join('')}</ul>` : '<p class="muted" style="font-size:12px">Una línea alcanza. Con eso se arma el resumen de la vuelta.</p>'}
+            ${h.return_notes ? `<p class="muted" style="font-size:12px">Comentarios anteriores: ${esc(h.return_notes)}</p>` : ''}
+          </div>
         </div></details>`;
     }).join('');
+    return html;
   };
   document.addEventListener('click', async e => {
-    const b = e.target.closest('[data-ho-save]'); if (!b) return;
-    const email = b.dataset.hoSave; const ta = document.querySelector(`[data-ho-notes="${CSS.escape(email)}"]`);
-    try { await P.api('/api/shares', { method: 'PATCH', body: { plan: st.id, email, returnNotes: ta.value } }); const h = st.handoffs.find(x => x.email === email); if (h) h.return_notes = ta.value; P.toast('Comentarios guardados'); } catch (err) { alert(err.message); }
+    const tq = e.target.closest('[data-trdone]');
+    if (tq) { st.data.internal = { ...st.data.internal, transfer: { ...st.data.internal.transfer, dismissed: true } }; P.save(true); P.render(); return; }
+    const qb = e.target.closest('[data-ho-quick]'); const ab = e.target.closest('[data-ho-logadd]');
+    if (!qb && !ab) return;
+    const email = (qb || ab).dataset.hoQuick || (qb || ab).dataset.hoLogadd;
+    const inp = document.querySelector(`[data-ho-log="${CSS.escape(email)}"]`);
+    const text = qb ? qb.dataset.q : inp.value.trim(); if (!text) return inp.focus();
+    try {
+      const r = await P.api('/api/shares', { method: 'PATCH', body: { plan: st.id, email, logAdd: text } });
+      const h = st.handoffs.find(x => x.email === email); if (h && r.share) h.log = r.share.log;
+      P.toast('Nota guardada ✓'); P.render();
+    } catch (err) { alert(err.message); }
   });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-ho-log]')) { e.preventDefault(); document.querySelector(`[data-ho-logadd="${CSS.escape(e.target.dataset.hoLog)}"]`)?.click(); } });
 
   // Revenue expansions abiertas para este cliente (las trae la tarea de HubSpot). Solo equipo.
   P.expansionsCard = () => {

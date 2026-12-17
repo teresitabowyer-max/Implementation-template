@@ -148,9 +148,12 @@
     const fd = x => x ? `${x.slice(8, 10)}/${x.slice(5, 7)}` : '';
     const last = [...(data.minutas || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
     const pend = last ? (last.tasks || []).filter(t => !t.done) : [];
-    return `¡Hola equipo de ${data.client?.name || ''}! 👋\n\nLes cuento que ${o.from ? `del ${fd(o.from)} al ${fd(o.until)}` : `hasta el ${fd(o.until)}`} voy a estar de vacaciones 🌴. En esos días los va a acompañar ${o.colleague}, Onboarding Leader de Humand, que ya tiene todo el contexto y está en copia de este mail.\n`
+    const when = o.until ? `${o.from ? `del ${fd(o.from)} al ${fd(o.until)}` : `hasta el ${fd(o.until)}`} voy a estar de vacaciones 🌴. En esos días` : `${o.from ? `a partir del ${fd(o.from)} ` : ''}voy a estar ausente por un tiempo. Mientras tanto`;
+    return `¡Hola equipo de ${data.client?.name || ''}! 👋\n\nLes cuento que ${when} los va a acompañar ${o.colleague}, Onboarding Leader de Humand, que ya tiene todo el contexto y está en copia de este mail.\n`
       + (o.withMinuta && last ? `\nLes dejo el resumen de nuestra última reunión (${fd(last.date)}):\n${last.summary || last.title || ''}\n${pend.length ? `\nPróximos pasos:\n${pend.map(t => `• ${t.text}${t.owner ? ` (${t.owner})` : ''}`).join('\n')}\n` : ''}` : '')
       + `\nEl plan de implementación actualizado está acá: ${o.link}\n\n¡Nos vemos a la vuelta! 🙌${o.me ? `\n${o.me}` : ''}`;
   };
-  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, D, uid, buildPlan, KEYWORDS, handoffMail };
+  // Traspaso definitivo: presenta a la nueva Onboarding Leader en la cadena del cliente.
+  const transferMail = (data, o) => `¡Hola equipo de ${data.client?.name || ''}! 👋\n\nLes cuento que desde ahora el acompañamiento de la implementación va a estar a cargo de ${o.colleague}, Onboarding Leader de Humand, que está en copia de este mail y ya tiene todo el contexto del proyecto.\n\nEl plan de implementación sigue siendo el mismo y lo pueden ver acá: ${o.link}\n\nFue un gusto acompañarlos hasta acá. ¡Muchos éxitos! 🙌${o.me ? `\n${o.me}` : ''}`;
+  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, D, uid, buildPlan, KEYWORDS, handoffMail, transferMail };
 })(window);

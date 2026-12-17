@@ -65,6 +65,7 @@
     const tab = location.hash === '#traspasos' ? 'traspasos' : (store.get('hu_folder') || 'mine');
     $('#app').innerHTML = `<h1>Planes de implementación</h1><p class="lead">Creá el plan, compartí el link con el cliente y actualizalo desde la misma página: vos ves los controles de edición, el cliente no.</p>
       <div class="row" style="margin-bottom:16px"><button class="btn" id="new">＋ Nuevo plan</button><a class="btn ghost" href="/hubspot" title="Instalá el botón para crear planes desde un deal de HubSpot">🟠 Desde HubSpot</a><input class="input" id="q" placeholder="Buscar cliente…" style="max-width:260px"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyrl"> 🚩 Solo redlist</label><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyal"> ⚠ Solo con alertas</label></div>
+      <div id="ho-home"></div>
       <div id="alerts"></div>
       <nav class="folders" id="folders"></nav>
       <div id="list"><div class="muted">Cargando…</div></div>`;
@@ -92,7 +93,7 @@
           <h3>${esc(p.client_name)}${p.summary.redlist ? ` <span class="rl-chip" title="${esc(p.summary.redlistReason || 'En redlist')}">🚩 Redlist</span>` : ''}</h3>
           ${alertsOf(p).length ? `<div class="alerts">${alertsOf(p).map(([c, t]) => `<span class="chip ${c}">${c === 'err' ? '⚠ ' : ''}${esc(t)}</span>`).join('')}</div>` : ''}
           ${p.summary.stage || Number(p.summary.pilot) > 0 ? `<div class="meta">${p.summary.stage ? `Deal: ${esc(p.summary.stage)}` : ''}${Number(p.summary.pilot) > 0 ? ` · Piloto ${esc(p.summary.pilot)} m` : ''}</div>` : ''}
-          ${kind === 'shared' ? `<div class="sharetag">Compartido por ${esc(who(p.owner_email))} · ${p.share.role === 'view' ? 'solo ver' : 'puede editar'}${until(p.share.expires_at)}</div>` : ''}
+          ${kind === 'shared' ? `<div class="sharetag">${p.share.reason === 'shared' ? `🤝 Proyecto compartido con ${esc(who(p.owner_email))}` : p.share.handoff ? `🏖 Cubrís a ${esc(who(p.owner_email))}${p.share.expires_at ? until(p.share.expires_at) : ' · sin fecha de vuelta'}` : `Compartido por ${esc(who(p.owner_email))}${p.share.reason_note ? ` · ${esc(p.share.reason_note)}` : ''} · ${p.share.role === 'view' ? 'solo ver' : 'puede editar'}${until(p.share.expires_at)}`}</div>` : ''}
           <div class="meta">${p.summary.golive ? `Go-live: ${D.long(p.summary.golive)}` : 'Sin fecha de go-live'}${kind !== 'mine' && p.summary.owner ? ` · ${esc(p.summary.owner)}` : ''}</div>
           <div class="prog"><span style="width:${p.summary.progress}%"></span></div>
           <div class="meta">${p.summary.progress}% completado · actualizado ${new Date(p.updated_at).toLocaleDateString('es-AR')}</div>
@@ -123,11 +124,34 @@
       });
     };
     $('#q').oninput = draw; $('#onlyrl').onchange = draw; $('#onlyal').onchange = draw; draw();
+    homeHandoff();
+  }
+
+  // ---------- coberturas en el inicio: "Lo que cubro" (para quien cubre) y "Resumen de tu vuelta" (para quien volvió) ----------
+  async function homeHandoff() {
+    const box = $('#ho-home'); if (!box) return;
+    let cov = [], ret = [];
+    try { [cov, ret] = await Promise.all([api('/api/handoff?covering=1').then(r => r.items || []), api('/api/handoff?return=1').then(r => r.items || [])]); } catch { return; }
+    const fd = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+    let html = '';
+    if (cov.length) html += `<div class="cover-strip"><b>🏖 Estás cubriendo ${cov.length} ${cov.length === 1 ? 'cliente' : 'clientes'}</b> <span class="muted">· dejá una línea en cada uno cuando pase algo; así el resumen de la vuelta se arma solo</span>
+      <div class="cover-list">${cov.sort((a, b) => (b.daysSinceNote ?? 99) - (a.daysSinceNote ?? 99)).map(c => `<a class="cover-item" href="/p/${encodeURIComponent(c.planId)}"><b>${esc(c.client)}</b><small>de ${esc(c.ownerName)} · ${c.until ? `hasta ${fd(c.until)}` : 'sin fecha de vuelta'}</small><span class="chip ${c.daysSinceNote === null || c.daysSinceNote >= 7 ? 'warn' : 'ok'}">${c.daysSinceNote === null ? 'sin notas' : c.daysSinceNote === 0 ? 'nota de hoy ✓' : `última nota hace ${c.daysSinceNote} d`}</span></a>`).join('')}</div></div>`;
+    if (ret.length) html += `<div class="return-card"><div class="row" style="align-items:center;gap:8px"><b>👋 ¡Bienvenida de vuelta! Esto pasó con tus clientes mientras no estabas</b><button class="btn sm ghost" id="ret-ok" style="margin-left:auto">Listo, ya lo leí</button></div>
+      ${ret.map(r => `<details class="ret-item" open><summary><b>${esc(r.client)}</b> <span class="muted">· te cubrió ${esc(r.byName)} · ${fd(r.from)} al ${fd(r.until)}</span>${r.lateNow ? `<span class="chip err">${r.lateNow} tareas vencidas hoy</span>` : ''}${!r.log.length && !r.changes.length && !r.minutas.length ? '<span class="chip warn">sin movimientos registrados</span>' : ''}<a href="/p/${encodeURIComponent(r.planId)}" style="margin-left:auto;font-size:12px">Abrir plan →</a></summary>
+        <div class="ret-grid">
+          <div><h5>📝 Notas de ${esc(r.byName)}</h5>${r.log.length ? `<ul>${r.log.map(l => `<li><span class="muted">${fd(new Date(l.at).toLocaleDateString('en-CA'))}</span> ${esc(l.text)}</li>`).join('')}</ul>` : r.legacyNotes ? `<p>${esc(r.legacyNotes)}</p>` : '<p class="muted">No dejó notas.</p>'}</div>
+          <div><h5>🗓 Reuniones</h5>${r.minutas.length ? `<ul>${r.minutas.map(m => `<li><b>${fd(m.date)}</b> ${esc(m.title)}${m.url ? ` · <a href="${esc(m.url)}" target="_blank" rel="noopener">grabación</a>` : ''}${m.summary ? `<br><small class="muted">${esc(m.summary.slice(0, 200))}</small>` : ''}</li>`).join('')}</ul>` : '<p class="muted">No se cargaron minutas.</p>'}</div>
+          <div><h5>✅ Se completó</h5>${r.closedTasks.length || r.rowsDone.length ? `<ul>${[...r.rowsDone.map(x => `Etapa: ${x}`), ...r.closedTasks].slice(0, 12).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="muted">Nada marcado como hecho.</p>'}</div>
+          <div><h5>✏ Cambios en el plan</h5>${r.changes.length ? `<ul>${r.changes.slice(-8).map(c => `<li><span class="muted">${esc(c.by)}:</span> ${esc(c.text)}</li>`).join('')}</ul>` : '<p class="muted">Sin cambios.</p>'}</div>
+        </div></details>`).join('')}</div>`;
+    box.innerHTML = html;
+    const ok = $('#ret-ok'); if (ok) ok.onclick = async () => { for (const r of ret) { try { await api('/api/shares', { method: 'PATCH', body: { plan: r.planId, email: r.by, returnSeen: true } }); } catch {} } box.querySelector('.return-card').remove(); };
   }
 
   // ---------- traspasos por vacaciones: tabla del equipo (reemplaza la planilla) ----------
   const fdate = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
-  const COLS = [['client', 'Cliente'], ['priority', 'Prioridad'], ['users', 'Q Users'], ['info', 'Info general'], ['status', 'Estado del proyecto'], ['champion', 'Champion/Owner'], ['format', 'Formato sugerido'], ['responsibleName', 'Responsable a cargo'], ['cards', 'Cards asociadas'], ['integrations', 'Integraciones'], ['returnNotes', 'Comentarios para la vuelta'], ['links', 'Links útiles']];
+  const COLS = [['client', 'Cliente'], ['responsibleName', 'Cubre'], ['priority', 'Prioridad'], ['status', 'Estado'], ['format', 'Reunión'], ['info', 'Contexto'], ['returnNotes', 'Bitácora'], ['links', 'Links']];
+  const XCOLS = [['client', 'Cliente'], ['priority', 'Prioridad'], ['users', 'Q Users'], ['info', 'Info general'], ['status', 'Estado del proyecto'], ['champion', 'Champion/Owner'], ['format', 'Formato sugerido'], ['responsibleName', 'Responsable a cargo'], ['cards', 'Cards asociadas'], ['integrations', 'Integraciones'], ['returnNotes', 'Bitácora / comentarios'], ['links', 'Links útiles']];
   async function handoffView(res) {
     $('#list').innerHTML = '<div class="muted">Cargando traspasos…</div>';
     let H;
@@ -141,11 +165,11 @@
       return `<div class="clip">${esc(r[k] || '')}</div>`;
     };
     const groups = H.groups.map(g => `<section class="ho-group ${g.state}">
-        <h3>🏖 Vacaciones · ${esc(g.ownerName)} <span class="muted">· ${g.from ? `${fdate(g.from)} al ` : 'hasta el '}${fdate(g.until)} · ${stateTxt[g.state]}</span></h3>
+        <h3>🏖 Vacaciones · ${esc(g.ownerName)} <span class="muted">· ${g.until ? `${g.from ? `${fdate(g.from)} al ` : 'hasta el '}${fdate(g.until)}` : `${g.from ? `desde el ${fdate(g.from)} · ` : ''}sin fecha de vuelta`} · ${stateTxt[g.state]}</span></h3>
         <div class="ho-access">🔑 Ingreso a las comunidades → Usuario: <b>${esc(g.access.user)}</b> · Contraseña: ${g.access.hasPass ? (g.access.canSee ? `<button class="btn sm ghost" data-pass="${esc(g.owner)}">Ver</button>` : '<span class="muted">guardada (la ve quien cubre)</span>') : '<span class="muted">no cargada</span>'}${g.access.cmb ? ` · <a href="${esc(g.access.cmb)}" target="_blank" rel="noopener">CMB</a>` : ''}</div>
         <div class="ho-scroll"><table class="ho-table"><thead><tr>${COLS.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead>
         <tbody>${g.rows.map(r => `<tr>${COLS.map(c => `<td class="c-${c[0]}">${cell(r, c[0])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`).join('');
-    $('#list').innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" id="ho-new">🏖 Armar mi traspaso</button><button class="btn ghost" id="ho-csv" ${H.groups.length ? '' : 'disabled'}>⬇ Exportar</button><span class="muted" style="font-size:12px">La tabla se arma sola cuando alguien comparte un plan como traspaso por vacaciones. La ve todo el equipo.</span></div>
+    $('#list').innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" id="ho-new">🏖 Me voy de vacaciones / cobertura (varios clientes)</button><button class="btn ghost" id="ho-csv" ${H.groups.length ? '' : 'disabled'}>⬇ Exportar</button><span class="muted" style="font-size:12px">La tabla se arma sola cuando alguien comparte un plan como traspaso por vacaciones. La ve todo el equipo.</span></div>
       <div id="ho-form"></div>${groups || '<div class="empty">No hay traspasos en curso. Cuando alguien se vaya de vacaciones y comparta sus planes como traspaso, aparecen acá.</div>'}`;
     $('#ho-new').onclick = () => handoffForm(res, H);
     $('#ho-csv').onclick = () => exportHandoffs(H);
@@ -156,8 +180,8 @@
 
   function exportHandoffs(H) {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Vacaciones de', 'Desde', 'Hasta', ...COLS.map(c => c[1])].map(q).join(';')];
-    H.groups.forEach(g => g.rows.forEach(r => lines.push([g.ownerName, g.from ? fdate(g.from) : '', fdate(g.until), ...COLS.map(([k]) => k === 'links' ? r.links.map(l => `${l.label}: ${l.url}`).join(' | ') : r[k])].map(q).join(';'))));
+    const lines = [['Vacaciones de', 'Desde', 'Hasta', ...XCOLS.map(c => c[1])].map(q).join(';')];
+    H.groups.forEach(g => g.rows.forEach(r => lines.push([g.ownerName, g.from ? fdate(g.from) : '', fdate(g.until), ...XCOLS.map(([k]) => k === 'links' ? r.links.map(l => `${l.label}: ${l.url}`).join(' | ') : r[k])].map(q).join(';'))));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `traspasos-${D.today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
@@ -174,7 +198,7 @@
       <div class="grid3" style="grid-template-columns:repeat(3,minmax(0,1fr))">
         <label class="field"><span>Me voy el</span><input type="date" class="input" id="hf-from" value="${esc(myG?.from || today)}"></label>
         <label class="field"><span>Vuelvo el (el acceso se corta ese día)</span><input type="date" class="input" id="hf-until" min="${today}" value="${esc(myG?.until || '')}"></label>
-        <span></span>
+        <label class="switch" style="align-self:end;margin-bottom:10px"><input type="checkbox" id="hf-noend"> <span>Sin fecha de vuelta (licencia)</span></label>
       </div>
       <div class="creds"><b>🔑 Credenciales de ingreso a las comunidades</b> <span class="muted" style="font-size:12px">· se guardan cifradas; solo las ve quien te cubre</span>
         <div class="grid3" style="grid-template-columns:repeat(3,minmax(0,1fr))">
@@ -184,7 +208,8 @@
         </div>
         <label class="switch hs-confirm"><input type="checkbox" id="hf-cok"> <span>Confirmo que las credenciales están OK</span></label>
       </div>
-      <label class="switch"><input type="checkbox" id="hf-mail" checked> <span><b>✉ Avisar a cada cliente por mail</b> en su cadena, con quien te cubre en copia y la última minuta. Quedan como <b>borradores en tu Gmail</b> para que los revises.</span></label>
+      <div class="mail-opt"><label class="switch"><input type="checkbox" id="hf-mail"> <span><b>✉ Avisar a cada cliente por mail</b> en su cadena, con quien te cubre en copia y la última minuta</span></label>
+        <div class="row" id="hf-when" style="gap:12px;flex-wrap:wrap;margin:6px 0 0 26px" hidden><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="now" checked> Dejarlos como borradores en mi Gmail para revisarlos</label><label class="row" style="gap:6px"><input type="radio" name="hf-when" value="day"> Programar el envío para el día que me voy, 9 hs (se pueden cancelar desde cada plan)</label></div></div>
       <p class="muted" style="font-size:12px;margin:8px 0">Tildá los planes que dejás a cargo de alguien. Q Users, estado, champion, integraciones, formato de reunión y links se completan solos con los datos de cada plan.</p>
       <datalist id="hf-people">${(cfg.people || []).map(e => `<option value="${esc(e)}">`).join('')}</datalist>
       <div class="ho-scroll"><table class="ho-table"><thead><tr><th></th><th>Cliente</th><th>Responsable a cargo</th><th>Prioridad</th><th>Info general</th><th>Cards asociadas</th></tr></thead><tbody>
@@ -197,10 +222,12 @@
       </tbody></table></div>
       <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn ghost" id="hf-cancel">Cancelar</button><button class="btn" id="hf-save">Compartir y armar la tabla</button></div></div>`;
     $('#hf-cancel').onclick = () => { $('#ho-form').innerHTML = ''; };
+    $('#hf-mail').onchange = () => { $('#hf-when').hidden = !$('#hf-mail').checked; };
+    $('#hf-noend').onchange = () => { $('#hf-until').disabled = $('#hf-noend').checked; };
     document.querySelectorAll('#ho-form .hf-resp').forEach(i => i.oninput = () => { if (i.value) i.closest('tr').querySelector('.hf-on').checked = true; });
     $('#hf-save').onclick = async () => {
-      const until = $('#hf-until').value, from = $('#hf-from').value;
-      if (!until) return alert('Poné la fecha de vuelta.');
+      const noEnd = $('#hf-noend').checked; const until = noEnd ? null : $('#hf-until').value, from = $('#hf-from').value;
+      if (!until && !noEnd) return alert('Poné la fecha de vuelta o marcá “sin fecha de vuelta”.');
       if (!S.hasPass && !$('#hf-cpass').value) return alert('Cargá la contraseña la primera vez (después queda guardada).');
       if (!$('#hf-cok').checked) return alert('Confirmá que las credenciales están OK.');
       const rows = [...document.querySelectorAll('#ho-form tr[data-plan]')].filter(tr => tr.querySelector('.hf-on').checked);
@@ -211,7 +238,7 @@
       let ok = 0; const errs = [];
       for (const tr of rows) {
         try {
-          await api('/api/shares', { method: 'POST', body: { plan: tr.dataset.plan, email: tr.querySelector('.hf-resp').value.trim(), role: 'edit', handoff: true, from, until,
+          await api('/api/shares', { method: 'POST', body: { plan: tr.dataset.plan, email: tr.querySelector('.hf-resp').value.trim(), role: 'edit', handoff: true, reason: 'cover', from, until, noEnd,
             priority: tr.querySelector('.hf-prio').value, info: tr.querySelector('.hf-info').value, cards: tr.querySelector('.hf-cards').value, creds } });
           creds.pass = undefined; ok++;
         } catch (e) { errs.push(`${tr.querySelector('b').textContent}: ${e.message}`); }
@@ -220,14 +247,15 @@
       if ($('#hf-mail').checked) for (const tr of rows) {
         try {
           const pr = (await api(`/api/plan?id=${encodeURIComponent(tr.dataset.plan)}`)).plan; const data = pr.data;
-          const to = (data.client?.contacts || []).map(c => c.email).filter(Boolean); if (!to.length) continue;
+          const to = []; // vacío = responder a todos los que ya están en la cadena
           const email = tr.querySelector('.hf-resp').value.trim();
           const body = window.CATALOG.handoffMail(data, { from, until, colleague: who(email), me: me.name, link: `${location.origin}/p/${pr.id}`, withMinuta: true });
-          await api('/api/reminders', { method: 'POST', body: { plan: pr.id, request: { kind: 'handoff', thread: data.mailThread || `${data.client.name} + Humand: Implementación`, to, cc: [email], body, mode: 'draft' } } });
+          const sched = document.querySelector('input[name=hf-when]:checked').value === 'day' && from && from > D.today();
+          await api('/api/reminders', { method: 'POST', body: { plan: pr.id, request: { kind: 'handoff', thread: data.mailThread || `${data.client.name} + Humand: Implementación`, to, cc: [email], body, mode: sched ? 'send' : 'draft', sendAt: sched ? new Date(`${from}T09:00:00-03:00`).toISOString() : null } } });
           mails++;
         } catch (e) { errs.push(`${tr.querySelector('b').textContent} (mail): ${e.message}`); }
       }
-      toast(`Traspaso armado: ${ok} ${ok === 1 ? 'plan compartido' : 'planes compartidos'}${mails ? ` · ${mails} ${mails === 1 ? 'mail' : 'mails'} al cliente en camino a tus borradores` : ''}`);
+      toast(`Traspaso armado: ${ok} ${ok === 1 ? 'plan compartido' : 'planes compartidos'}${mails ? ` · ${mails} ${mails === 1 ? 'mail' : 'mails'} al cliente ${document.querySelector('input[name=hf-when]:checked')?.value === 'day' ? 'programados para el día que te vas' : 'en camino a tus borradores'}` : ''}`);
       if (errs.length) alert('No se pudieron compartir:\n' + errs.join('\n'));
       handoffView(res);
     };

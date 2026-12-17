@@ -68,7 +68,7 @@ export async function listPlansFor(user) {
   const byId = new Map(shares.map(sh => [sh.plan_id, sh]));
   const mine = all.filter(p => p.owner_email === me).map(card);
   const shared = all.filter(p => p.owner_email !== me && byId.has(p.id))
-    .map(p => ({ ...card(p), share: { role: byId.get(p.id).role, expires_at: byId.get(p.id).expires_at, by: byId.get(p.id).created_by } }));
+    .map(p => ({ ...card(p), share: { role: byId.get(p.id).role, expires_at: byId.get(p.id).expires_at, by: byId.get(p.id).created_by, reason: byId.get(p.id).reason || null, reason_note: byId.get(p.id).reason_note || null, handoff: !!byId.get(p.id).handoff } }));
   const team = user.leader ? all.filter(p => p.owner_email !== me).map(card) : [];
   return { mine, shared, team };
 }

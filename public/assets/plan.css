@@ -368,3 +368,24 @@ body.can-edit [contenteditable="true"]:focus { outline: 2px solid var(--hu-400);
 .chip-btn small { color: var(--text-3, #8d8c9f); margin-left: 2px; }
 .chip-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chip-btn.on small { color: rgba(255,255,255,.8); }
+/* ---------- compartir por motivo ---------- */
+.why-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.why { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: var(--r-m); padding: 10px 12px; cursor: pointer; display: grid; grid-template-columns: 28px 1fr; column-gap: 6px; font: inherit; color: var(--text, #303036); }
+.why .i { grid-row: span 2; font-size: 20px; line-height: 1.2; }
+.why b { font-size: 13.5px; }
+.why small { color: var(--text-2); font-size: 12px; line-height: 1.35; }
+.why:hover { border-color: var(--hu-300, #a9b8f2); }
+.why.on { border-color: var(--accent); background: var(--hu-50); box-shadow: 0 0 0 1px var(--accent) inset; }
+.why-form { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mail-opt { background: var(--hu-50); border-radius: var(--r-m); padding: 8px 10px; }
+.tr-card { margin: 0 0 14px; border: 1px solid #d7c8f5; background: #f8f4ff; border-radius: var(--r-m); padding: 12px 14px; font-size: 13px; }
+.tr-note { margin: 8px 0; font-style: italic; color: var(--text-2); }
+.tr-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+.tr-grid h5, .ho-notes h5 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3, #8d8c9f); }
+.tr-grid p { margin: 0; }
+.ho-quick { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.ho-quick .chip { border: 0; cursor: pointer; }
+.ho-log { list-style: none; padding: 0; margin: 6px 0 0; font-size: 13px; max-height: 220px; overflow: auto; }
+.ho-log li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
+@media (max-width: 700px) { .why-grid, .tr-grid { grid-template-columns: 1fr; } }
+.ho-notes > .row, .ho-notes .ho-log { width: 100%; }
