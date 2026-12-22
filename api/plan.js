@@ -1,5 +1,5 @@
 import { json, readBody, query, currentUser, methodNotAllowed } from './_lib/http.js';
-import { getPlan, updatePlan, archivePlan, accessFor, canEdit, addActivity, pendingInbox, markInbox, listExpansions } from './_lib/db.js';
+import { getPlan, updatePlan, archivePlan, accessFor, canEdit, addActivity, pendingInbox, markInbox, listExpansions, listRequests, crmFor } from './_lib/db.js';
 import { diffPlan } from './_lib/activity.js';
 
 // GET es público (link del cliente, solo lectura). Editar requiere ser dueño o tenerlo compartido con edición.
@@ -21,6 +21,10 @@ export default async function handler(req, res) {
         inbox: canEdit(access) ? (await pendingInbox(id).catch(() => [])).map(x => ({ id: x.id, kind: x.kind, payload: x.payload })) : undefined,
         // Revenue expansions del cliente (HubSpot): solo para el equipo.
         expansions: access ? await listExpansions(id).catch(() => []) : undefined,
+        // Pedidos a Ops / Integrations / Data: el equipo los ve siempre; el cliente solo si el plan lo muestra.
+        requests: (access || plan.data?.internal?.showRequests) ? (await listRequests(id).catch(() => [])).map(r => access ? r : { id: r.id, board: r.board, title: r.title, status: r.status, status_group: r.status_group, eta: r.eta, created: r.created }) : undefined,
+        showRequests: !!plan.data?.internal?.showRequests,
+        crm: access ? ((await crmFor([id]).catch(() => new Map())).get(id) || null) : undefined,
       });
     }
     if (req.method === 'PATCH') return clientCheck(req, res, plan, access);

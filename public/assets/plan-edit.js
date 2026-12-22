@@ -120,7 +120,7 @@
     const acts = {
       preview: () => { st.preview = !st.preview; P.render(); window.scrollTo({ top: 0 }); },
       'copy-link': () => { const u = `${location.origin}/p/${st.id}`; navigator.clipboard?.writeText(u).then(() => P.toast('Link del cliente copiado. Solo puede ver, no editar.'), () => prompt('Link del cliente:', u)); },
-      config: openConfig, export: openExport, share: openShare, history: openHistory, redlist: openRedlist, 'add-row': openAddRow, holidays: openHolidays, 'add-integration': () => openAddRow('integration'),
+      config: openConfig, export: openExport, share: openShare, history: openHistory, redlist: openRedlist, phase: togglePhase, 'add-row': openAddRow, holidays: openHolidays, 'add-integration': () => openAddRow('integration'),
       'sort-rows': () => { const order = { milestone: 0, module: 1, integration: 1, custom: 1, golive: 2 }; st.data.rows.sort((x, y) => (x.start || '').localeCompare(y.start || '') || (order[x.type] - order[y.type])); P.save(); P.render(); },
       rebase: () => { if (!confirm('Las fechas actuales pasan a ser el plan original (se borran las barras punteadas). ¿Continuar?')) return; st.data.rows.forEach(r => { r.baseStart = r.start; r.baseEnd = r.end || r.start; }); P.save(); P.render(); },
       'new-minuta': () => openMinuta(null), digest: openDigest, 'add-update': () => openUpdate(null),
@@ -683,6 +683,17 @@
     let best = null; buckets.forEach(e => { if (!best || e.n > best.n) best = e; });
     return best ? P.colorUtil.rgb2hex([best.r / best.n, best.g / best.n, best.b / best.n]) : null;
   };
+
+  // ---------- transferido a Success (manual; si no, lo toma de CX Stage en HubSpot) ----------
+  function togglePhase() {
+    const it = st.data.internal || {};
+    const toSuccess = P.phase() !== 'success';
+    const hsSuccess = /success/i.test(st.crm?.cx_stage || '');
+    // Si lo manual coincide con lo que dice HubSpot, no hace falta guardarlo: se borra la marca manual.
+    const phase = toSuccess ? (hsSuccess ? null : 'success') : (hsSuccess ? 'active' : null);
+    st.data.internal = { ...it, phase, phaseAt: phase ? new Date().toISOString() : null, phaseBy: phase ? st.user?.email : null };
+    P.save(true); P.render(); P.toast(toSuccess ? '🎓 Marcado como transferido a Success: en el inicio queda abajo, separado' : 'Volvió a implementaciones activas');
+  }
 
   // ---------- redlist (solo equipo Humand) ----------
   function openRedlist() {

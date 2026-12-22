@@ -43,7 +43,7 @@ async function sb(pathAndQuery, { method = 'GET', body, prefer } = {}) {
 const now = () => new Date().toISOString();
 
 // ---------- planes ----------
-const card = ({ data, ...r }) => ({ ...r, summary: summarize(data) });
+const card = ({ data, _crm, ...r }) => ({ ...r, summary: summarize(data, _crm) });
 const nowIso = () => new Date().toISOString();
 const activeShare = sh => !sh.expires_at || sh.expires_at > nowIso();
 
@@ -65,6 +65,9 @@ export async function listPlansFor(user) {
     }
   }
   all.sort((x, y) => String(y.updated_at).localeCompare(String(x.updated_at)));
+  // Estado del deal en HubSpot (lo carga la tarea "Estado de mis deals"): redlist y transferido a Success.
+  const crm = await crmFor(all.map(p => p.id)).catch(() => new Map());
+  all.forEach(p => { p._crm = crm.get(p.id) || null; });
   const byId = new Map(shares.map(sh => [sh.plan_id, sh]));
   const mine = all.filter(p => p.owner_email === me).map(card);
   const shared = all.filter(p => p.owner_email !== me && byId.has(p.id))
@@ -73,7 +76,15 @@ export async function listPlansFor(user) {
   return { mine, shared, team };
 }
 
-function summarize(d = {}) {
+// Fase del plan: lo manual manda; si no, CX Stage de HubSpot.
+export function phaseOf(d = {}, crm) {
+  const manual = d.internal?.phase;
+  if (manual === 'success' || manual === 'active') return { phase: manual, phaseSource: 'manual' };
+  if (crm && /success/i.test(crm.cx_stage || '')) return { phase: 'success', phaseSource: 'hubspot' };
+  return { phase: 'active', phaseSource: crm ? 'hubspot' : '' };
+}
+
+function summarize(d = {}, crm = null) {
   const rows = (d.rows || []).filter(r => r.type !== 'group');
   const done = rows.filter(r => r.done).length;
   return {
@@ -82,8 +93,12 @@ function summarize(d = {}) {
     progress: rows.length ? Math.round((done / rows.length) * 100) : 0,
     brandColor: d.client?.brandColor || null,
     hasLogo: !!d.client?.logo,
-    redlist: !!d.internal?.redlist,
-    redlistReason: d.internal?.redlistReason || '',
+    redlist: !!d.internal?.redlist || /red ?list/i.test(crm?.impl_status || ''),
+    redlistReason: d.internal?.redlistReason || (/red ?list/i.test(crm?.impl_status || '') ? `En Red List en HubSpot${crm.redlist_since ? ' desde el ' + crm.redlist_since.split('-').reverse().join('/') : ''}` : ''),
+    redlistHs: /red ?list/i.test(crm?.impl_status || ''),
+    cxStage: crm?.cx_stage || d.hubspot?.cxStage || '',
+    launch: crm?.launch_date || null,
+    ...phaseOf(d, crm),
     stage: d.hubspot?.stage || '',
     pilot: d.hubspot?.pilot || '',
     owner: d.humand?.name || '',
@@ -307,4 +322,18 @@ export async function cancelMailRequest(id, planId) {
 export async function listExpansions(planId) {
   if (LOCAL) return (readLocalFull().expansions || []).filter(x => x.plan_id === planId);
   return sb(`plan_expansions?plan_id=eq.${encodeURIComponent(planId)}&select=*&order=opened_at.desc.nullslast`);
+}
+
+// ---------- pedidos a Ops / Integrations / Data (los trae la tarea "Pedidos de mis clientes" desde Notion) ----------
+export async function listRequests(planId) {
+  if (LOCAL) return (readLocalFull().requests || []).filter(x => x.plan_id === planId);
+  return sb(`plan_requests?plan_id=eq.${encodeURIComponent(planId)}&select=*&order=created.desc.nullslast&limit=200`);
+}
+// ---------- estado del deal en HubSpot ----------
+export async function crmFor(ids) {
+  if (!ids.length) return new Map();
+  if (LOCAL) return new Map((readLocalFull().crm || []).filter(c => ids.includes(c.plan_id)).map(c => [c.plan_id, c]));
+  const q = ids.map(i => `"${String(i).replace(/"/g, '')}"`).join(',');
+  const rows = await sb(`plan_crm?plan_id=in.(${encodeURIComponent(q)})&select=*`);
+  return new Map(rows.map(c => [c.plan_id, c]));
 }

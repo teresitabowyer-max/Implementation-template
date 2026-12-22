@@ -252,7 +252,7 @@
   };
 
   P.panel = k => {
-    if (k === 'plan') return P.handoffCard() + P.hubspotCard() + (P.expansionsCard ? P.expansionsCard() : '') + P.goalsHtml() + P.thisWeekHtml() + P.summaryHtml() + P.ganttSection() + (P.views ? P.views.integrations() + P.views.stage2() : '');
+    if (k === 'plan') return P.handoffCard() + P.hubspotCard() + (P.expansionsCard ? P.expansionsCard() : '') + P.goalsHtml() + P.thisWeekHtml() + P.summaryHtml() + P.ganttSection() + (P.views ? P.views.integrations() + P.views.stage2() : '') + P.requestsCard();
     if (k === 'reuniones') return P.views.reuniones();
     if (k === 'minutas') return P.views.minutas();
     if (k === 'producto') return P.views.producto();
@@ -269,13 +269,15 @@
       <span class="save" id="saveState"></span>
       <span class="sp"></span>
       ${st.canEdit && (st.undo || []).length ? '<button class="btn ghost" data-act="undo" title="Deshacer el último cambio (Ctrl/Cmd + Z)">↶ Deshacer</button>' : ''}
-      ${st.data.internal?.redlist ? `<span class="tag rl" title="${esc(st.data.internal.redlistReason || '')}">🚩 En redlist</span>` : ''}
+      ${st.data.internal?.redlist || P.hsRed() ? `<span class="tag rl" title="${esc(st.data.internal?.redlistReason || (P.hsRed() ? 'En Red List en HubSpot' : ''))}">🚩 En redlist${!st.data.internal?.redlist ? ' (HubSpot)' : ''}</span>` : ''}
+      ${P.phase() === 'success' ? '<span class="tag succ" title="Transferido a Success">🎓 En Success</span>' : ''}
       ${st.canEdit ? '<button class="btn ghost" data-act="preview">👁 Ver como cliente</button>' : ''}
       <button class="btn ghost" data-act="copy-link">🔗 Link del cliente</button>
       ${st.data.hubspot?.url ? `<a class="btn ghost" href="${esc(st.data.hubspot.url)}" target="_blank" rel="noopener" title="Abrir el deal en HubSpot">🟠 HubSpot</a>` : ''}
       ${st.access === 'owner' ? '<button class="btn ghost" data-act="share">👥 Compartir</button>' : ''}
       <div class="more-wrap"><button class="btn ghost" data-act="more" aria-haspopup="true">⋯ Más</button>
         <div class="more-menu" hidden>
+          ${st.canEdit ? `<button data-act="phase">${P.phase() === 'success' ? '↩ Volver a implementaciones activas' : '🎓 Marcar como transferido a Success'}</button>` : ''}
           ${st.canEdit ? `<button data-act="redlist">🚩 ${st.data.internal?.redlist ? 'Quitar o editar redlist' : 'Marcar como redlist'}</button>` : ''}
           <button data-act="history">🕘 Historial de cambios</button>
           ${st.canEdit ? '<button data-act="config">⚙ Configurar el plan</button><button data-act="export">⬇ Exportar (HTML)</button>' : ''}
@@ -445,9 +447,47 @@
       </tbody></table></details>`;
   };
 
+  // ---------- estado del deal (HubSpot) y fase del plan ----------
+  P.hsRed = () => /red ?list/i.test(st.crm?.impl_status || '');
+  P.phase = () => { const m = st.data.internal?.phase; if (m === 'success' || m === 'active') return m; return /success/i.test(st.crm?.cx_stage || '') ? 'success' : 'active'; };
+
+  // ---------- pedidos a Ops / Integrations / Data (desde los boards de Notion) ----------
+  const RQ_BOARD = { ops: '⚙️ Ops', integrations: '🔌 Integrations', data: '📊 Data' };
+  const RQ_GROUP = { todo: ['Pendiente', ''], doing: ['En curso', 'accent'], paused: ['En pausa', 'warn'], done: ['Hecho', 'ok'], cancelled: ['Cancelado', 'mute'] };
+  P.requestsCard = () => {
+    const all = st.requests || [];
+    if (st.printing || SNAP) return '';
+    const team = st.access && !st.preview;
+    if (!team && !st.showRequests) return '';
+    if (!all.length && !P.editing()) return '';
+    const vis = team ? all : all.filter(r => r.status_group !== 'cancelled');
+    const open = vis.filter(r => !['done', 'cancelled'].includes(r.status_group));
+    const closed = vis.filter(r => ['done', 'cancelled'].includes(r.status_group));
+    const synced = all.reduce((m, r) => (r.synced_at > m ? r.synced_at : m), '');
+    const row = r => {
+      const [lbl, cls] = RQ_GROUP[r.status_group] || [r.status || '—', ''];
+      const title = team && r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
+      return `<tr><td>${title}</td><td>${RQ_BOARD[r.board] || esc(r.board)}</td><td><span class="chip ${cls}" title="${esc(r.status || '')}">${team ? esc(r.status || lbl) : lbl}</span>${team && r.detail && r.detail !== r.status ? ` <span class="muted" style="font-size:11px">${esc(r.detail)}</span>` : ''}</td><td>${r.eta ? D.short(r.eta) : '—'}</td><td class="muted">${r.created ? D.short(r.created) : ''}</td>${team ? `<td class="muted">${esc(r.requester || '')}</td>` : ''}</tr>`;
+    };
+    const table = rows => `<table class="exp-t rq-t"><thead><tr><th>Pedido</th><th>Equipo</th><th>Estado</th><th>ETA</th><th>Pedido el</th>${team ? '<th>Pidió</th>' : ''}</tr></thead><tbody>${rows.map(row).join('')}</tbody></table>`;
+    const toggle = P.editing() ? `<label class="switch rq-show" title="Si está prendido, el cliente ve esta sección (sin links internos ni quién lo pidió)"><input type="checkbox" data-rqshow ${st.data.internal?.showRequests ? 'checked' : ''}> <span>Mostrar al cliente</span></label>` : '';
+    const body = `<div class="rq-head">${team ? `<span class="muted" style="font-size:12px">Se actualiza solo desde los boards de Notion (Ops, Integrations y Data)${synced ? ` · ${new Date(synced).toLocaleDateString('es-AR')}` : ''}.</span>` : '<span class="muted" style="font-size:12px">Lo que le pedimos a los equipos de Humand para tu implementación y en qué estado está.</span>'}${toggle}</div>
+      ${open.length ? table(open) : `<p class="muted" style="font-size:13px">${all.length ? 'No hay pedidos abiertos.' : 'Todavía no hay pedidos para este cliente. Cuando cargues una card en Ops, Integrations o Data con este cliente, aparece acá al día siguiente.'}</p>`}
+      ${closed.length ? `<details class="rq-closed"><summary>Ver cerrados (${closed.length})</summary>${table(closed)}</details>` : ''}`;
+    return P.fold('reqs', `📨 <b>Seguimiento de pedidos</b>${open.length ? `<span class="chip">${open.length} abierto${open.length > 1 ? 's' : ''}</span>` : ''}${team ? `<span class="muted" style="margin-left:auto;font-size:11px">${st.data.internal?.showRequests ? '👁 Lo ve el cliente' : 'Solo equipo Humand'}</span>` : ''}`, body, 'fold-reqs');
+  };
+  document.addEventListener('change', e => {
+    if (!e.target.matches?.('[data-rqshow]')) return;
+    st.data.internal = { ...(st.data.internal || {}), showRequests: e.target.checked };
+    st.showRequests = e.target.checked; P.save(true); P.render();
+    P.toast(e.target.checked ? 'El cliente ahora ve el seguimiento de pedidos' : 'Los pedidos quedan solo para el equipo');
+  });
+
   P.hubspotCard = () => {
     const it = st.data.internal || {};
-    const rl = it.redlist && P.editing() ? `<div class="rl-banner no-print">🚩 <b>Cliente en redlist</b>${it.redlistReason ? ` · ${esc(it.redlistReason)}` : ''}${it.redlistSince ? `<span class="muted"> · desde el ${new Date(it.redlistSince).toLocaleDateString('es-AR')}</span>` : ''} <span class="muted" style="margin-left:auto">Solo equipo Humand</span></div>` : '';
+    const c = st.crm, hsRed = P.hsRed();
+    let rl = (it.redlist || hsRed) && P.editing() ? `<div class="rl-banner no-print">🚩 <b>Cliente en redlist</b>${it.redlistReason ? ` · ${esc(it.redlistReason)}` : ''}${hsRed ? ` · <span title="Implementation Status en HubSpot">Red List en HubSpot${c.redlist_since ? ` desde el ${D.short(c.redlist_since)}` : ''}</span>` : ''}${it.redlist && it.redlistSince ? `<span class="muted"> · marcado el ${new Date(it.redlistSince).toLocaleDateString('es-AR')}</span>` : ''} <span class="muted" style="margin-left:auto">Solo equipo Humand</span></div>` : '';
+    if (P.editing() && P.phase() === 'success') rl += `<div class="succ-banner no-print">🎓 <b>Transferido a Success</b>${it.phase === 'success' ? ' · marcado a mano' : c?.cx_stage ? ` · CX Stage en HubSpot: ${esc(c.cx_stage)}` : ''}${c?.launch_date ? ` · lanzó el ${D.short(c.launch_date)}` : ''}. En el inicio queda abajo, separado de las implementaciones activas. <button class="btn sm ghost" data-act="phase">${it.phase === 'success' ? 'Volver a activos' : 'No, sigue activo'}</button></div>`;
     const h = st.data.hubspot; if (!h || !P.editing() || (!h.stage && !h.kickoff && !h.ae)) return rl;
     const pilot = Number(h.pilot) > 0 ? `Sí · ${h.pilot} ${Number(h.pilot) === 1 ? 'mes' : 'meses'}` : 'No';
     const items = [['Etapa del deal', h.stage], ['Piloto', pilot], ['Account Executive', h.ae], ['Users', h.users], ['Add-ons', h.addons], ['CX Stage', h.cxStage], ['País', h.country], ['Onboarding Leader', h.leader]].filter(x => x[1]);
@@ -651,7 +691,7 @@
         if (!st.id) throw new Error('Link inválido');
         const [planRes, me] = await Promise.all([P.api(`/api/plan?id=${encodeURIComponent(st.id)}`), P.api('/api/me').catch(() => ({}))]);
         st.data = migrate(planRes.plan.data); st.updatedAt = planRes.plan.updated_at; st.canEdit = planRes.canEdit; st.access = planRes.access || null; st.ownerEmail = planRes.plan.owner_email || null;
-        st.user = me.user; st.config = me.config || {}; st.inbox = planRes.inbox || []; st.expansions = planRes.expansions || [];
+        st.user = me.user; st.config = me.config || {}; st.inbox = planRes.inbox || []; st.expansions = planRes.expansions || []; st.requests = planRes.requests || []; st.showRequests = !!planRes.showRequests; st.crm = planRes.crm || null;
         P.snapshot();
         if (new URLSearchParams(location.search).has('cliente')) st.preview = true;
       }

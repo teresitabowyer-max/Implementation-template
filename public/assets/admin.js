@@ -64,7 +64,7 @@
     $('#logout').onclick = () => { store.set('hu_token', null); boot(); };
     const tab = location.hash === '#traspasos' ? 'traspasos' : (store.get('hu_folder') || 'mine');
     $('#app').innerHTML = `<h1>Planes de implementación</h1><p class="lead">Creá el plan, compartí el link con el cliente y actualizalo desde la misma página: vos ves los controles de edición, el cliente no.</p>
-      <div class="row" style="margin-bottom:16px"><button class="btn" id="new">＋ Nuevo plan</button><a class="btn ghost" href="/hubspot" title="Instalá el botón para crear planes desde un deal de HubSpot">🟠 Desde HubSpot</a><input class="input" id="q" placeholder="Buscar cliente…" style="max-width:260px"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyrl"> 🚩 Solo redlist</label><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyal"> ⚠ Solo con alertas</label></div>
+      <div class="row" style="margin-bottom:16px"><button class="btn" id="new">＋ Nuevo plan</button><a class="btn ghost" href="/hubspot" title="Instalá el botón para crear planes desde un deal de HubSpot">🟠 Desde HubSpot</a><input class="input" id="q" placeholder="Buscar cliente…" style="max-width:260px"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyrl"> 🚩 Solo redlist</label><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="onlyal"> ⚠ Solo con alertas</label><select class="input" id="phasef" style="max-width:220px" title="Implementaciones activas o ya transferidas a Success"><option value="">Activos y Success</option><option value="active">Solo implementaciones activas</option><option value="success">Solo transferidos a Success</option></select></div>
       <div id="ho-home"></div>
       <div id="alerts"></div>
       <nav class="folders" id="folders"></nav>
@@ -81,6 +81,7 @@
     const daysAgo = iso => Math.floor((Date.now() - new Date(iso)) / 864e5);
     const alertsOf = p => {
       const s = p.summary, out = [];
+      if (s.phase === 'success') return out; // ya transferido: no genera alertas
       if (s.lateTasks) out.push(['err', `${s.lateTasks} ${s.lateTasks === 1 ? 'tarea vencida' : 'tareas vencidas'}`]);
       if (s.lateRows) out.push(['err', `${s.lateRows} ${s.lateRows === 1 ? 'etapa atrasada' : 'etapas atrasadas'}`]);
       const ago = daysAgo(p.updated_at); if (ago >= 14) out.push(['warn', `Sin actualizar hace ${ago} días`]);
@@ -90,8 +91,9 @@
     };
     const cardHtml = (p, kind) => `
         <div class="pcard"><div class="stripe" style="background:${esc(p.summary.brandColor || '#496be3')}"></div>
-          <h3>${esc(p.client_name)}${p.summary.redlist ? ` <span class="rl-chip" title="${esc(p.summary.redlistReason || 'En redlist')}">🚩 Redlist</span>` : ''}</h3>
+          <h3>${esc(p.client_name)}${p.summary.redlist ? ` <span class="rl-chip" title="${esc(p.summary.redlistReason || 'En redlist')}">🚩 Redlist${p.summary.redlistHs ? '' : ''}</span>` : ''}${p.summary.phase === 'success' ? ' <span class="succ-chip" title="Transferido a Success">🎓 Success</span>' : ''}</h3>
           ${alertsOf(p).length ? `<div class="alerts">${alertsOf(p).map(([c, t]) => `<span class="chip ${c}">${c === 'err' ? '⚠ ' : ''}${esc(t)}</span>`).join('')}</div>` : ''}
+          ${p.summary.cxStage ? `<div class="meta">CX Stage: ${esc(p.summary.cxStage)}${p.summary.launch ? ` · lanzó el ${D.long(p.summary.launch)}` : ''}</div>` : ''}
           ${p.summary.stage || Number(p.summary.pilot) > 0 ? `<div class="meta">${p.summary.stage ? `Deal: ${esc(p.summary.stage)}` : ''}${Number(p.summary.pilot) > 0 ? ` · Piloto ${esc(p.summary.pilot)} m` : ''}</div>` : ''}
           ${kind === 'shared' ? `<div class="sharetag">${p.share.reason === 'shared' ? `🤝 Proyecto compartido con ${esc(who(p.owner_email))}` : p.share.handoff ? `🏖 Cubrís a ${esc(who(p.owner_email))}${p.share.expires_at ? until(p.share.expires_at) : ' · sin fecha de vuelta'}` : `Compartido por ${esc(who(p.owner_email))}${p.share.reason_note ? ` · ${esc(p.share.reason_note)}` : ''} · ${p.share.role === 'view' ? 'solo ver' : 'puede editar'}${until(p.share.expires_at)}`}</div>` : ''}
           <div class="meta">${p.summary.golive ? `Go-live: ${D.long(p.summary.golive)}` : 'Sin fecha de go-live'}${kind !== 'mine' && p.summary.owner ? ` · ${esc(p.summary.owner)}` : ''}</div>
@@ -105,8 +107,9 @@
       if (cur === 'traspasos') return handoffView(res);
       const q = ($('#q').value || '').toLowerCase();
       const arr = folders.find(f => f[0] === cur)[2];
-      const onlyRl = $('#onlyrl')?.checked, onlyAl = $('#onlyal')?.checked;
-      const list = arr.filter(p => (p.client_name.toLowerCase().includes(q) || (p.owner_email || '').includes(q)) && (!onlyRl || p.summary.redlist) && (!onlyAl || alertsOf(p).some(a => a[0] === 'err' || a[0] === 'warn')));
+      const onlyRl = $('#onlyrl')?.checked, onlyAl = $('#onlyal')?.checked, ph = $('#phasef')?.value || '';
+      try { localStorage.setItem('hu_phasef', ph); } catch {}
+      const list = arr.filter(p => (p.client_name.toLowerCase().includes(q) || (p.owner_email || '').includes(q)) && (!onlyRl || p.summary.redlist) && (!onlyAl || alertsOf(p).some(a => a[0] === 'err' || a[0] === 'warn')) && (!ph || p.summary.phase === ph));
       const urgent = (cur === 'mine' ? res.mine : []).filter(p => alertsOf(p).some(a => a[0] === 'err'));
       $('#alerts').innerHTML = urgent.length ? `<div class="alert-strip">⚠ <b>${urgent.length} ${urgent.length === 1 ? 'plan necesita' : 'planes necesitan'} atención:</b> ${urgent.map(p => `<a href="/p/${encodeURIComponent(p.id)}">${esc(p.client_name)}</a>`).join(' · ')}</div>` : '';
       const empty = { mine: 'Todavía no tenés planes. Creá el primero con “Nuevo plan”.', shared: 'Nadie te compartió planes por ahora. Cuando un compañero te comparta uno, aparece acá, separado de los tuyos.', team: 'No hay planes de otras personas.' }[cur];
@@ -115,15 +118,22 @@
       else if (cur === 'team') {
         const by = new Map(); list.forEach(p => { const k = p.owner_email || 'sin responsable'; if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
         html = [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([o, ps]) => `<h3 class="owner-h">${esc(who(o) || o)} <span class="muted">· ${ps.length} ${ps.length === 1 ? 'plan' : 'planes'}</span></h3><div class="plans">${ps.map(p => cardHtml(p, 'team')).join('')}</div>`).join('');
-      } else html = `<div class="plans">${list.map(p => cardHtml(p, cur)).join('')}</div>`;
+      } else {
+        // Implementaciones activas arriba; las transferidas a Success abajo, plegadas.
+        const act = list.filter(p => p.summary.phase !== 'success'), suc = list.filter(p => p.summary.phase === 'success');
+        html = (act.length ? `<div class="plans">${act.map(p => cardHtml(p, cur)).join('')}</div>` : (suc.length && ph !== 'success' ? '<div class="empty">No hay implementaciones activas.</div>' : ''))
+          + (suc.length ? (ph === 'success' ? `<div class="plans">${suc.map(p => cardHtml(p, cur)).join('')}</div>` : `<details class="succ-fold" ${store.get('hu_succ_open') ? 'open' : ''}><summary>🎓 Transferidos a Success <span class="n">${suc.length}</span> <span class="muted">· ya no generan alertas</span></summary><div class="plans">${suc.map(p => cardHtml(p, cur)).join('')}</div></details>`) : '');
+      }
       $('#list').innerHTML = html;
+      $('#list .succ-fold')?.addEventListener('toggle', e => store.set('hu_succ_open', e.target.open ? 1 : null));
       document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { const u = `${location.origin}/p/${b.dataset.copy}`; navigator.clipboard?.writeText(u).then(() => toast('Link copiado'), () => prompt('Link del cliente', u)); });
       document.querySelectorAll('[data-dup]').forEach(b => b.onclick = async () => {
         const name = prompt('Nombre del cliente para la copia:', b.dataset.name + ' (copia)'); if (!name) return;
         const j = await api('/api/plans', { method: 'POST', body: { duplicateOf: b.dataset.dup, name } }); location.href = `/p/${j.plan.id}`;
       });
     };
-    $('#q').oninput = draw; $('#onlyrl').onchange = draw; $('#onlyal').onchange = draw; draw();
+    try { $('#phasef').value = localStorage.getItem('hu_phasef') || ''; } catch {}
+    $('#q').oninput = draw; $('#onlyrl').onchange = draw; $('#onlyal').onchange = draw; $('#phasef').onchange = draw; draw();
     homeHandoff();
   }
 
