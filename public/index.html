@@ -11,8 +11,8 @@
 <style>
   .top { background: #fff; border-bottom: 1px solid var(--line); }
   .top .wrap { display: flex; align-items: center; gap: 16px; min-height: 64px; flex-wrap: wrap; }
-  .hu-logo { font-size: 22px; font-weight: 600; letter-spacing: -.5px; color: var(--hu-950); }
-  .hu-logo span { color: var(--hu-500); }
+  .hu-logo { display: flex; align-items: center; }
+  .hu-logo img { height: 20px; width: auto; display: block; }
   .top .who { margin-left: auto; font-size: 13px; color: var(--text-2); display: flex; gap: 10px; align-items: center; }
   h1 { font-size: 24px; margin: 32px 0 4px; }
   .lead { color: var(--text-2); margin-bottom: 24px; }
@@ -99,7 +99,7 @@
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><div class="hu-logo">huma<span>n</span>d</div><span class="muted">Planes de implementación</span><div class="who" id="who"></div></div></header>
+<header class="top"><div class="wrap"><div class="hu-logo"><img src="/assets/humand-logo.svg" alt="Humand"></div><span class="muted">Planes de implementación</span><div class="who" id="who"></div></div></header>
 <main class="wrap" id="app"></main>
 <div class="toast" id="toast"></div>
 <script src="/assets/catalog.js"></script>

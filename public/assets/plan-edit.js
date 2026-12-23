@@ -114,6 +114,8 @@
     if (t.dataset.remind) { const [m, k] = t.dataset.remind.split(':'); return openReminder(m, k); }
     if (t.dataset.hideupd) { const h = st.data.updates.hidden; const i = h.indexOf(t.dataset.hideupd); i >= 0 ? h.splice(i, 1) : h.push(t.dataset.hideupd); P.save(); P.render(); return; }
     if (t.dataset.editupd) return openUpdate(t.dataset.editupd);
+    if (t.dataset.delxrole) { const dd = st.data.dedication; dd.extraRoles = (dd.extraRoles || []).filter(x => x.id !== t.dataset.delxrole); P.save(); P.render(); return; }
+    if (t.dataset.delox) { st.data.ownersExtra = (st.data.ownersExtra || []).filter(x => x.id !== t.dataset.delox); P.save(); P.render(); return; }
     const a = t.dataset.act;
     if (!a) return;
     e.preventDefault();
@@ -134,6 +136,8 @@
       'weeks-del': () => { st.data.settings.extraWeeks = Math.max(0, (Number(st.data.settings.extraWeeks) || 0) - 1); P.save(); P.computeDayW(); P.render(); },
       'copy-wa': () => { const txt = P.whatsappText(); navigator.clipboard?.writeText(txt).then(() => P.toast('Mensaje copiado: pegalo en el grupo de WhatsApp'), () => prompt('Copiá el mensaje:', txt)); },
       'send-reminder': () => P.openMailRequest({ kind: 'reminder' }),
+      'ded-role': () => { const dd = st.data.dedication; dd.extraRoles = dd.extraRoles || []; dd.extraRoles.push({ id: 'r' + Date.now().toString(36), name: 'Nuevo rol', desc: '', vals: {} }); P.save(); P.render(); },
+      'own-add': () => { st.data.ownersExtra = st.data.ownersExtra || []; st.data.ownersExtra.push({ id: 'o' + Date.now().toString(36), name: 'Nueva tarea', owner: '', status: 'pend', due: '' }); P.save(); P.render(); },
       'ded-add': () => { const ph = st.data.dedication.phases = st.data.dedication.phases || []; ph.push({ name: 'Nueva etapa', client: '', humand: '' }); P.save(); P.render(); },
       'ded-del': () => { const ph = st.data.dedication.phases || []; if (!ph.length || !confirm(`¿Quitar la etapa "${ph[ph.length - 1].name}"?`)) return; ph.pop(); P.save(); P.render(); },
       'copy-wa-min': () => { const txt = P.whatsappText(); navigator.clipboard?.writeText(txt).then(() => P.toast('Mensaje copiado'), () => prompt('Copiá el mensaje:', txt)); },
@@ -149,6 +153,7 @@
       const [mid, tid] = t.dataset.task.split(':'); const m = st.data.minutas.find(x => x.id === mid); const k = m.tasks.find(x => x.id === tid);
       k.done = t.checked; k.doneAt = t.checked ? P.today : null; P.save(); P.render();
     }
+    if (t.dataset.oxs || t.dataset.oxd) { const x = (st.data.ownersExtra || []).find(o => o.id === (t.dataset.oxs || t.dataset.oxd)); if (x) { if (t.dataset.oxs) x.status = t.value; else x.due = t.value; P.save(); } return; }
     if (t.hasAttribute('data-upd-days')) { st.data.updates.days = Number(t.value); P.save(); P.loadUpdates(); }
   });
   document.addEventListener('input', e => {
@@ -163,6 +168,10 @@
     else if (t.dataset.role) { const [k, f] = t.dataset.role.split('.'); st.data.dedication.roles = st.data.dedication.roles || {}; st.data.dedication.roles[k] = { ...(st.data.dedication.roles[k] || {}), [f]: txt }; }
     else if (t.dataset.ded) st.data.dedication[t.dataset.ded] = t.dataset.ded === 'percent' ? txt.replace(/[^\d]/g, '') : txt;
     else if (t.dataset.ph) { const [i, k] = t.dataset.ph.split('.'); st.data.dedication.phases[i][k] = txt; }
+    else if (t.dataset.xrole) { const [id, f] = t.dataset.xrole.split('.'); const x = (st.data.dedication.extraRoles || []).find(r => r.id === id); if (!x) return; x[f] = txt; }
+    else if (t.dataset.xph) { const [id, i] = t.dataset.xph.split('.'); const x = (st.data.dedication.extraRoles || []).find(r => r.id === id); if (!x) return; x.vals = { ...(x.vals || {}), [i]: txt }; }
+    else if (t.dataset.rowowner) { const r = st.data.rows.find(x => x.id === t.dataset.rowowner); if (!r || (r.owner || '') === txt) return; r.owner = txt; P.save(); P.render(); return; }
+    else if (t.dataset.ox) { const [id, f] = t.dataset.ox.split('.'); const x = (st.data.ownersExtra || []).find(o => o.id === id); if (!x || (x[f] || '') === txt) return; x[f] = txt; P.save(); if (f === 'owner') P.render(); return; }
     else return;
     P.save();
   });
@@ -875,7 +884,7 @@
   function openConfig() {
     const d = st.data; const s = d.settings;
     const stageOf = k => d.rows.some(r => r.key === k && r.type === 'module') ? 'e1' : d.stage2.includes(k) ? 'e2' : 'off';
-    const toggles = [['showProgress', 'Progreso real', 'Avance, % completado, semáforo y plan original vs. real'], ['showToday', 'Línea de "hoy" en el cronograma', ''], ['showHolidays', 'Feriados', ''], ['showIntegrations', 'Integraciones', ''], ['showAgenda', 'Agenda semanal', ''], ['showDedication', 'Dedicación esperada', ''], ['showMinutas', 'Minutas y tareas', ''], ['showUpdates', 'Novedades de producto (Notion)', '']];
+    const toggles = [['showProgress', 'Progreso real', 'Avance, % completado, semáforo y plan original vs. real'], ['showToday', 'Línea de "hoy" en el cronograma', ''], ['showHolidays', 'Feriados', ''], ['showIntegrations', 'Integraciones', ''], ['showAgenda', 'Agenda semanal', ''], ['showDedication', 'Dedicación esperada', ''], ['showOwners', 'Responsables por módulo', ''], ['showMinutas', 'Minutas y tareas', ''], ['showUpdates', 'Novedades de producto (Notion)', '']];
     P.openLayer(`<div class="drawer" style="width:min(620px,100%)" role="dialog" aria-label="Configuración">
       <header><h3>Configuración del plan</h3><button class="icon-btn" data-x>✕</button></header>
       <h4>Cliente</h4>
@@ -954,7 +963,7 @@
   }
 
   // ---------- exportables ----------
-  const EXPORT_FLAGS = [['showProgress', 'Progreso real (avance, atrasos y plan original vs. real)'], ['showToday', 'Línea de "hoy"'], ['showHolidays', 'Feriados'], ['showIntegrations', 'Integraciones'], ['showAgenda', 'Agenda semanal'], ['showDedication', 'Dedicación esperada'], ['showMinutas', 'Minutas y tareas'], ['showUpdates', 'Novedades de producto']];
+  const EXPORT_FLAGS = [['showProgress', 'Progreso real (avance, atrasos y plan original vs. real)'], ['showToday', 'Línea de "hoy"'], ['showHolidays', 'Feriados'], ['showIntegrations', 'Integraciones'], ['showAgenda', 'Agenda semanal'], ['showDedication', 'Dedicación esperada'], ['showOwners', 'Responsables por módulo'], ['showMinutas', 'Minutas y tareas'], ['showUpdates', 'Novedades de producto']];
   function openExport() {
     const s = st.data.settings;
     P.openLayer(`<div class="modal" role="dialog" aria-label="Exportar">

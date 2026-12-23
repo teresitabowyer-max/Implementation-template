@@ -59,14 +59,39 @@
         <tbody>
           <tr><td>${role('client', 'name', `Equipo ${d.client.name}`)}${role('client', 'desc', 'Configura la plataforma con guía de Humand')}</td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.client"` : ''}>${esc(p.client)}</td>`).join('')}</tr>
           <tr><td>${role('humand', 'name', 'Equipo Humand')}${role('humand', 'desc', 'Capacitación, guía y soporte técnico')}</td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.humand"` : ''}>${esc(p.humand)}</td>`).join('')}</tr>
+          ${(dd.extraRoles || []).map(x => `<tr><td><b ${ed ? `contenteditable="true" data-xrole="${x.id}.name"` : ''}>${esc(x.name || 'Nuevo rol')}</b><div class="muted" style="font-size:12px" ${ed ? `contenteditable="true" data-xrole="${x.id}.desc"` : ''}>${esc(x.desc || (ed ? 'Qué hace en la implementación' : ''))}</div></td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-xph="${x.id}.${i}"` : ''}>${esc((x.vals || {})[i] || '')}</td>`).join('')}${ed ? `<td class="no-print" style="width:28px"><button class="icon-btn" data-delxrole="${x.id}" title="Quitar este rol">✕</button></td>` : ''}</tr>`).join('')}
         </tbody></table></div>
-      ${ed ? '<div class="row no-print" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-act="ded-add">＋ Agregar etapa</button><button class="btn sm ghost" data-act="ded-del">− Quitar la última</button></div>' : ''}</div>`;
+      ${ed ? '<div class="row no-print" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-act="ded-role">＋ Agregar rol</button><button class="btn sm ghost" data-act="ded-add">＋ Agregar etapa</button><button class="btn sm ghost" data-act="ded-del">− Quitar la última etapa</button></div>' : ''}</div>`;
     }
+    if (P.show('showOwners')) html += V.owners();
     if (P.show('showAgenda')) {
       html += `<div class="section-title"><h2>Agenda semanal</h2><span class="muted">· cada reunión abre con 10 minutos de preguntas y dudas · hacé clic para desplegar</span>${P.hiddenForClient('showAgenda')}</div>
         <div class="agenda">${V.agendaWeeks()}</div>`;
     }
     return html;
+  };
+
+  // ---------- responsables por módulo: se arma solo con el cronograma; solo se completa quién ----------
+  const OWN_COLORS = ['#e8590c', '#c2255c', '#7048e8', '#2b8a3e', '#1971c2', '#0c8599', '#a61e4d', '#5f3dc4'];
+  const ownColor = n => { let h = 0; for (const c of String(n).toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; return OWN_COLORS[h % OWN_COLORS.length]; };
+  const ownPill = n => n ? `<span class="own-pill" style="--c:${ownColor(n)}">${esc(n)}</span>` : '';
+  const XSTATUS = { pend: ['Pendiente', 'pend'], run: ['En proceso', 'run'], ok: ['Listo', 'ok'] };
+  V.owners = () => {
+    const d = st.data; const ed = P.editing();
+    const rows = d.rows.filter(r => ['module', 'integration', 'custom'].includes(r.type)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+    const extra = d.ownersExtra || [];
+    if (!rows.length && !extra.length && !ed) return '';
+    const stLbl = r => { const s = P.rowStatus(r); return { ok: ['Listo', 'ok'], late: ['Atrasado', 'late'], moved: ['En proceso', 'run'], run: ['En proceso', 'run'], pend: ['Pendiente', 'pend'] }[s.k]; };
+    const ownerCell = (attr, v) => ed ? `<span class="own-edit ${v ? '' : 'empty'}" contenteditable="true" ${attr} data-placeholder="${v ? '' : '+ responsable'}" style="${v ? `--c:${ownColor(v)}` : ''}">${esc(v || '')}</span>` : (ownPill(v) || '<span class="muted">—</span>');
+    const tr = (name, owner, [lbl, cls], due, extraCells = '') => `<tr><td><b>${name}</b><div>${owner}</div></td><td><span class="own-st ${cls}">${lbl}</span></td><td>${due}</td>${extraCells}</tr>`;
+    const body = rows.map(r => tr(esc(r.name), ownerCell(`data-rowowner="${r.id}"`, r.owner), stLbl(r), (r.end || r.start) ? D.short(r.end || r.start) : '—', ed ? '<td class="no-print"></td>' : '')).join('')
+      + extra.map(x => tr(ed ? `<span contenteditable="true" data-ox="${x.id}.name">${esc(x.name || '')}</span>` : esc(x.name || ''), ownerCell(`data-ox="${x.id}.owner"`, x.owner),
+        ed ? [`<select class="own-sel" data-oxs="${x.id}">${Object.entries(XSTATUS).map(([k, [l]]) => `<option value="${k}" ${x.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`, ''] : (x.status === 'pend' || !x.status) && x.due && x.due < P.today ? ['Atrasado', 'late'] : XSTATUS[x.status || 'pend'],
+        ed ? `<input type="date" class="input own-date" data-oxd="${x.id}" value="${esc(x.due || '')}">` : (x.due ? D.short(x.due) : '—'),
+        ed ? `<td class="no-print"><button class="icon-btn" data-delox="${x.id}" title="Quitar fila">✕</button></td>` : '')).join('');
+    return `<div class="section-title"><h2>Responsables</h2>${ed ? P.help('Las filas de los módulos salen solas del cronograma: el estado y la fecha se actualizan con el Gantt. Solo completá quién es responsable del lado del cliente. Para algo que no está en el cronograma (ej.: carga de usuarios, aprobación de RR. HH.), usá ＋ Agregar fila.') : ''}<span class="muted">· quién lleva cada módulo del lado de ${esc(d.client.name)}</span>${P.hiddenForClient('showOwners')}</div>
+      <div class="card"><table class="own-t"><thead><tr><th>Módulo o tarea</th><th>Estado</th><th>Fecha</th>${ed ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="4" class="muted">Todavía no hay módulos en el cronograma.</td></tr>`}</tbody></table>
+      ${ed ? '<div class="row no-print" style="margin-top:8px"><button class="btn sm ghost" data-act="own-add">＋ Agregar fila</button></div>' : ''}</div>`;
   };
 
   V.weekInfo = w => {
