@@ -215,6 +215,9 @@ const HU_LOGO = "<svg role=\"img\" aria-label=\"Humand\" xmlns=\"http://www.w3.o
     return out;
   };
   P.moduleName = r => r.name;
+  // Curso de Humand University del módulo: el de la fila, o el del catálogo para planes viejos.
+  P.huOf = r => r.hu !== undefined ? r.hu : (r.type === 'module' ? (MODULES.find(m => m.key === r.key)?.hu || '') : '');
+  P.huLink = r => { const u = P.huOf(r); return u ? `<a class="hu-link no-print" href="${esc(u)}" target="_blank" rel="noopener" title="Curso en Humand University">🎓</a>` : ''; };
   // Semanas desde el inicio hasta el go-live (las mismas en el encabezado y en el resumen) y si ya se lanzó.
   P.implWeeks = () => { const d = st.data, gl = d.dates.golive; const a = d.dates.start || P.range().a; return gl ? Math.max(1, Math.round(D.diff(D.monday(a), D.monday(gl)) / 7) + 1) : P.weeks().length; };
   P.launched = () => !!st.data.dates.golive && st.data.dates.golive <= P.today;
@@ -540,7 +543,7 @@ const HU_LOGO = "<svg role=\"img\" aria-label=\"Humand\" xmlns=\"http://www.w3.o
 
   // ---------- Gantt ----------
   P.ganttSection = () => `
-    <div class="section-title"><h2>Cronograma de implementación</h2>${P.editing() ? P.help('Arrastrá una barra para moverla o estirá sus bordes para cambiar la duración. ✎ edita la fila, ＋ agrega una nota de atraso o adelanto y ⤵ pasa el módulo a post-lanzamiento. Abajo: mover todo el plan, sumar semanas después del go-live y feriados.') : ''}<span class="muted">· pasá el cursor sobre las barras para ver el detalle${P.editing() ? ' · arrastrá las barras para mover fechas y ⠿ para reordenar filas' : ''}</span></div>${!P.editing() && !st.printing && st.data.rows.some(r => r.hc) ? '<p class="client-hint no-print">📘 Hacé clic en el nombre de cada módulo para ver su tutorial en el Help Center.</p>' : ''}${P.clientCanCheck() && st.data.rows.length ? '<p class="client-hint no-print">☑ Tildá cada etapa cuando la completen. El equipo de Humand lo ve al instante; las fechas las actualiza el equipo.</p>' : ''}
+    <div class="section-title"><h2>Cronograma de implementación</h2>${P.editing() ? P.help('Arrastrá una barra para moverla o estirá sus bordes para cambiar la duración. ✎ edita la fila, ＋ agrega una nota de atraso o adelanto y ⤵ pasa el módulo a post-lanzamiento. Abajo: mover todo el plan, sumar semanas después del go-live y feriados.') : ''}<span class="muted">· pasá el cursor sobre las barras para ver el detalle${P.editing() ? ' · arrastrá las barras para mover fechas y ⠿ para reordenar filas' : ''}</span></div>${!P.editing() && !st.printing && st.data.rows.some(r => r.hc) ? '<p class="client-hint no-print">📘 Hacé clic en el nombre de cada módulo para ver su tutorial en el Help Center, o en 🎓 para hacer el curso en <a href="https://hu-university.vercel.app/cliente" target="_blank" rel="noopener">Humand University</a>.</p>' : ''}${P.clientCanCheck() && st.data.rows.length ? '<p class="client-hint no-print">☑ Tildá cada etapa cuando la completen. El equipo de Humand lo ve al instante; las fechas las actualiza el equipo.</p>' : ''}
     <div class="gantt-card">
       ${P.useMobile() ? P.mobileList() : `<div class="gantt-scroll" id="gscroll"><div class="gantt" id="gantt">${P.ganttInner()}</div></div>`}
       ${P.ganttFooter()}
@@ -555,7 +558,7 @@ const HU_LOGO = "<svg role=\"img\" aria-label=\"Humand\" xmlns=\"http://www.w3.o
       if (!rs.length) return '';
       const cur = P.today >= w.mon && P.today <= w.sun;
       return `<div class="mweek ${cur ? 'cur' : ''}"><div class="mw-h"><b>S${w.i}</b> ${D.range(w.mon, w.sun)}${cur ? ' <span class="chip ok">Esta semana</span>' : ''}</div>${rs.map(r => {
-        const stt = P.rowStatus(r); const nm = r.hc ? `<a href="${esc(r.hc)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name);
+        const stt = P.rowStatus(r); const nm = (r.hc ? `<a href="${esc(r.hc)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name)) + P.huLink(r);
         return `<label class="mrow ${r.done ? 'done' : ''}"><input type="checkbox" class="check" data-done="${r.id}" ${r.done ? 'checked' : ''} ${P.clientCanCheck() ? '' : 'disabled'}><span class="dot ${stt.k}"></span><span class="nm">${nm}</span><small>${D.short(r.start)}${r.end && r.end !== r.start ? ' – ' + D.short(r.end) : ''}</small></label>`;
       }).join('')}</div>`;
     }).join('')}</div>`;
@@ -614,7 +617,7 @@ const HU_LOGO = "<svg role=\"img\" aria-label=\"Humand\" xmlns=\"http://www.w3.o
         bars += `<div class="bar t-${r.type} ${outside ? 'outside' : ''} ${r.done ? 'done' : ''} ${showProg && stt.k === 'late' ? 'late' : ''} ${ed ? 'editable' : ''}" data-bar="${r.id}" style="${style}">
           ${ed && r.type !== 'golive' ? '<i class="rz l" data-rz="l"></i>' : ''}<span>${esc(r.label || '')}</span>${notes ? `<i class="nb">${notes}</i>` : ''}${ed && r.type !== 'golive' ? '<i class="rz r" data-rz="r"></i>' : ''}</div>`;
       }
-      const name = r.hc ? `<a class="hc" href="${esc(r.hc)}" target="_blank" rel="noopener" title="Ver tutorial en el Help Center">${esc(r.name)}</a>` : esc(r.name);
+      const name = (r.hc ? `<a class="hc" href="${esc(r.hc)}" target="_blank" rel="noopener" title="Ver tutorial en el Help Center">${esc(r.name)}</a>` : esc(r.name)) + P.huLink(r);
       return `<div class="g-row t-${r.type} ${r.done ? 'is-done' : ''}" data-row="${r.id}">
         <div class="g-left">
           ${ed ? '<span class="handle" title="Arrastrá para reordenar">⠿</span>' : ''}

@@ -2,6 +2,9 @@
 (function (g) {
   const HC = 'https://help.humand.co/hc/es-419/';
   const S = HC + 'sections/';
+  const HU = 'https://hu-university.vercel.app/cliente';
+  // Curso de Humand University por módulo (los que no tienen curso propio van a la lista de cursos)
+  const HU_COURSES = {"muro": "curso-muro", "noticias": "curso-noticias", "chats": "curso-chat-grupos", "accesos": "curso-accesos-rapidos", "librerias": "curso-librerias", "grupos": "curso-grupos", "perfiles": "curso-usuarios", "vacaciones": "curso-vacaciones", "documentos": "curso-documentos", "onboarding": "curso-onboarding", "archivos": "curso-archivos", "servicios": "curso-portal-servicios", "asistencia": "curso-time-tracking", "formularios": "dff9b853-24ac-474f-9084-11499f120e21", "reconocimientos": "curso-reconocimientos", "cumples": "1e1aa2a8-0bb4-4055-bf5e-cbb07390e5d6", "eventos": "curso-eventos", "px": "curso-people-experience", "encuestas": "curso-encuestas-clima", "desempeno": "curso-desempeno", "objetivos": "curso-objetivos", "capacitacion": "curso-aprendizaje", "reclutamiento": "e9230479-ea12-4dab-a9e7-14416ad017a9"};
 
   // [clave, nombre, categoría, link Help Center, módulos equivalentes en Notion "Product Updates", semanas sugeridas]
   const MODULES = [
@@ -30,7 +33,7 @@
     ['objetivos', 'Objetivos', 'Desarrollo de talento', S + '29165322280211-Objetivos', ['Goals'], 3],
     ['capacitacion', 'Capacitación', 'Desarrollo de talento', S + '28333106769555-Cursos', ['Courses', 'Learning', 'Learning - Courses', 'Learning - Sessions', 'Sessions'], 4],
     ['reclutamiento', 'Reclutamiento', 'Desarrollo de talento', HC + 'search?query=reclutamiento', ['Reclutamiento (ATS)'], 4],
-  ].map(([key, name, cat, hc, notion, weeks]) => ({ key, name, cat, hc, notion, weeks }));
+  ].map(([key, name, cat, hc, notion, weeks]) => ({ key, name, cat, hc, notion, weeks, hu: HU_COURSES[key] ? `${HU}/cursos/${HU_COURSES[key]}` : `${HU}/explorar` }));
 
   const CATS = [...new Set(MODULES.map(m => m.cat))];
 
@@ -90,7 +93,7 @@
     mods.forEach((m, i) => {
       const len = Math.max(1, Math.min(m.weeks, span));
       const startW = mods.length > 1 ? firstW + Math.round((i * Math.max(0, span - len)) / (mods.length - 1)) : firstW;
-      push({ type: 'module', key: m.key, name: m.name, cat: m.cat, hc: m.hc, label: 'Configuración', ...wk(startW, len) });
+      push({ type: 'module', key: m.key, name: m.name, cat: m.cat, hc: m.hc, hu: m.hu, label: 'Configuración', ...wk(startW, len) });
     });
     integrations.forEach(it => {
       push({ type: 'integration', name: `Integración con ${it.name}`, label: 'Trabajo en paralelo · sincronización continua', integration: it, ...wk(firstW, Math.max(1, lastW - firstW + 1)) });
@@ -155,5 +158,5 @@
   };
   // Traspaso definitivo: presenta a la nueva Onboarding Leader en la cadena del cliente.
   const transferMail = (data, o) => `¡Hola equipo de ${data.client?.name || ''}! 👋\n\nLes cuento que desde ahora el acompañamiento de la implementación va a estar a cargo de ${o.colleague}, Onboarding Leader de Humand, que está en copia de este mail y ya tiene todo el contexto del proyecto.\n\nEl plan de implementación sigue siendo el mismo y lo pueden ver acá: ${o.link}\n\nFue un gusto acompañarlos hasta acá. ¡Muchos éxitos! 🙌${o.me ? `\n${o.me}` : ''}`;
-  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, D, uid, buildPlan, KEYWORDS, handoffMail, transferMail };
+  g.CATALOG = { MODULES, CATS, MILESTONES, COUNTRIES, HC, HU, D, uid, buildPlan, KEYWORDS, handoffMail, transferMail };
 })(window);

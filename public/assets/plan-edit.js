@@ -234,7 +234,7 @@
       const k = id.slice(4); const m = MODULES.find(x => x.key === k); if (!m) return;
       const start = D.monday(D.add(P.today, 7)), end = D.add(start, 11);
       d.stage2 = d.stage2.filter(x => x !== k);
-      d.rows.push({ id: uid(), type: 'module', key: m.key, name: m.name, cat: m.cat, hc: m.hc, label: 'Configuración', start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
+      d.rows.push({ id: uid(), type: 'module', key: m.key, name: m.name, cat: m.cat, hc: m.hc, hu: m.hu, label: 'Configuración', start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
     } else {
       const i = d.postRows.findIndex(r => r.id === id); if (i < 0) return;
       const [r] = d.postRows.splice(i, 1); delete r.movedAt;
@@ -278,7 +278,7 @@
       ${r.type === 'integration' ? `<div class="grid2"><label class="field"><span>Sistema</span><input class="input" id="f-iname" value="${esc(r.integration?.name || '')}" placeholder="SAP"></label>
         <label class="field"><span>Tipo de integración</span><input class="input" id="f-itype" value="${esc(r.integration?.type || '')}" placeholder="API, SFTP, SSO…"></label></div>
         <label class="field"><span>Descripción</span><textarea class="input" id="f-idesc" rows="2">${esc(r.integration?.desc || '')}</textarea></label>` : ''}
-      ${r.type === 'module' ? `<label class="field"><span>Link del Help Center</span><input class="input" id="f-hc" value="${esc(r.hc || '')}"></label>` : ''}
+      ${r.type === 'module' ? `<label class="field"><span>Link del Help Center</span><input class="input" id="f-hc" value="${esc(r.hc || '')}"></label><label class="field"><span>Link de Humand University</span><input class="input" id="f-hu" value="${esc(P.huOf(r))}"></label>` : ''}
       <label class="switch"><input type="checkbox" id="f-done" ${r.done ? 'checked' : ''}> Completado (se pinta de verde)</label>
       <div class="muted" style="font-size:12px">Plan original: ${r.baseStart ? `${D.dmy(r.baseStart)} → ${D.dmy(r.baseEnd)}` : '—'} <a href="#" data-rebase-one>Usar fechas actuales como originales</a></div>
       <h4>Notas y cambios de fecha</h4>
@@ -312,6 +312,7 @@
     r.done = root.querySelector('#f-done').checked; if (r.done && !r.doneAt) r.doneAt = P.today;
     if (root.querySelector('#f-iname')) r.integration = { ...(r.integration || {}), name: val(root, '#f-iname'), type: val(root, '#f-itype'), desc: val(root, '#f-idesc') };
     if (root.querySelector('#f-hc')) r.hc = val(root, '#f-hc');
+    if (root.querySelector('#f-hu')) r.hu = val(root, '#f-hu');
     if (r.type === 'golive') st.data.dates.golive = r.start;
     P.save(); if (!silent) P.render(); else P.render();
   }
@@ -361,7 +362,7 @@
         root.querySelector('[data-ok]').onclick = () => {
           const type = val(root, '#a-type'); const start = val(root, '#a-start'); let end = val(root, '#a-end'); if (end < start) end = start;
           let row;
-          if (type === 'module') { const m = MODULES.find(x => x.key === val(root, '#a-mod')); if (!m) return; row = { type, key: m.key, name: m.name, cat: m.cat, hc: m.hc, label: 'Configuración' }; st.data.stage2 = st.data.stage2.filter(k => k !== m.key); }
+          if (type === 'module') { const m = MODULES.find(x => x.key === val(root, '#a-mod')); if (!m) return; row = { type, key: m.key, name: m.name, cat: m.cat, hc: m.hc, hu: m.hu, label: 'Configuración' }; st.data.stage2 = st.data.stage2.filter(k => k !== m.key); }
           else { const name = val(root, '#a-name'); if (!name) return root.querySelector('#a-name').focus(); row = type === 'integration' ? { type, name: `Integración con ${name}`, label: 'Trabajo en paralelo · sincronización continua', integration: { name, desc: val(root, '#a-desc') } } : { type, name, label: type === 'milestone' ? name : '' }; }
           Object.assign(row, { id: uid(), start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
           const qa = st.data.rows.findIndex(r => r.key === 'qa');
@@ -951,7 +952,7 @@
             if (want === 'e1') {
               const m = MODULES.find(x => x.key === k); const start = D.add(D.monday(d.dates.start || P.today), 14); const end = D.add(start, m.weeks * 7 - 3);
               const qa = d.rows.findIndex(r => r.key === 'qa');
-              d.rows.splice(qa >= 0 ? qa : d.rows.length, 0, { id: uid(), type: 'module', key: k, name: m.name, cat: m.cat, hc: m.hc, label: 'Configuración', start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
+              d.rows.splice(qa >= 0 ? qa : d.rows.length, 0, { id: uid(), type: 'module', key: k, name: m.name, cat: m.cat, hc: m.hc, hu: m.hu, label: 'Configuración', start, end, baseStart: start, baseEnd: end, done: false, owner: '', notes: [] });
             }
           });
           P.save(); P.closeLayer(); P.computeDayW(); P.render();

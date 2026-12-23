@@ -35,9 +35,9 @@
     const mods = keys.map(k => MODULES.find(m => m.key === k)).filter(Boolean);
     const rows = st.data.postRows || [];
     if (!mods.length && !rows.length) return ed ? `<div class="section-title"><h2>Post-lanzamiento</h2><span class="muted">· todavía vacío: usá ⤵ en una fila del cronograma o "Pasar módulos a post-lanzamiento" para mandar acá lo que se deja para después del go-live</span></div>` : '';
-    const chip = (name, hc, back) => `<span class="post-chip">${hc ? `<a href="${esc(hc)}" target="_blank" rel="noopener">${esc(name)}</a>` : esc(name)}${ed ? `<button class="icon-btn" data-frompost="${esc(back)}" title="Volver al cronograma">↩</button>` : ''}</span>`;
+    const chip = (name, hc, back, hu) => `<span class="post-chip">${hc ? `<a href="${esc(hc)}" target="_blank" rel="noopener">${esc(name)}</a>` : esc(name)}${hu ? ` <a class="hu-link" href="${esc(hu)}" target="_blank" rel="noopener" title="Curso en Humand University">🎓</a>` : ''}${ed ? `<button class="icon-btn" data-frompost="${esc(back)}" title="Volver al cronograma">↩</button>` : ''}</span>`;
     return `<div class="section-title"><h2>Post-lanzamiento</h2><span class="muted">· módulos a implementar en una segunda etapa${ed ? ' · ↩ los vuelve a poner en el cronograma' : ''}</span></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap">${rows.map(r => chip(r.name, r.hc, r.id)).join('')}${mods.map(m => chip(m.name, m.hc, 'key:' + m.key)).join('')}</div>`;
+      <div class="row" style="gap:8px;flex-wrap:wrap">${rows.map(r => chip(r.name, r.hc, r.id, P.huOf(r))).join('')}${mods.map(m => chip(m.name, m.hc, 'key:' + m.key, m.hu)).join('')}</div>`;
   };
 
   // ---------- reuniones: dedicación + agenda ----------
@@ -169,7 +169,7 @@
   };
   V.hcLinks = m => {
     const mods = V.minutaModules(m); if (!mods.length) return '';
-    return `<div class="hc-links"><b>📘 Para profundizar en el Help Center</b>${mods.map(x => `<a class="chip accent" href="${esc(x.hc)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join('')}</div>`;
+    return `<div class="hc-links"><b>📘 Para profundizar en el Help Center</b>${mods.map(x => `<a class="chip accent" href="${esc(x.hc)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join('')}</div><div class="hc-links"><b>🎓 Cursos en Humand University</b>${mods.filter(x => x.hu).map(x => `<a class="chip" href="${esc(x.hu)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join('')}</div>`;
   };
 
   V.task = (m, t) => {
