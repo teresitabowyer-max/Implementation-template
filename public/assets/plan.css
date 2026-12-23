@@ -422,3 +422,12 @@ body.can-edit [contenteditable="true"]:focus { outline: 2px solid var(--hu-400);
 
 .hu-link { margin-left: 6px; text-decoration: none; font-size: 12px; opacity: .8; }
 .hu-link:hover { opacity: 1; }
+
+/* secciones plegables con "Mostrar al cliente" */
+.sec-fold { margin-bottom: 18px; }
+.sec-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.sec-fold > summary::-webkit-details-marker { display: none; }
+.sec-fold > summary h2::after { content: '▸'; display: inline-block; margin-left: 10px; font-size: 14px; color: var(--text-3, #999); transition: transform .15s; }
+.sec-fold[open] > summary h2::after { transform: rotate(90deg); }
+.sec-fold .sec-sp { flex: 1; }
+.sec-client { font-size: 12px; font-weight: 500; cursor: pointer; }

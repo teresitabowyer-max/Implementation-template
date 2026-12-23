@@ -332,6 +332,19 @@ const HU_LOGO = "<svg role=\"img\" aria-label=\"Humand\" xmlns=\"http://www.w3.o
   // ---------- bloques plegables (solo título hasta que se abren; se recuerda por persona) ----------
   const foldKey = k => `hu_fold_${k}`;
   P.foldOpen = k => { try { return localStorage.getItem(foldKey(k)) === '1'; } catch { return false; } };
+  // Sección plegable con "Mostrar al cliente": el equipo la abre o la cierra; el cliente la ve abierta solo si está prendido.
+  P.section = (k, flag, title, help, body, sub = '') => {
+    const ed = P.editing(), on = !!st.data.settings[flag];
+    if (!ed) return `<div class="section-title"><h2>${title}</h2>${sub ? `<span class="muted">· ${sub}</span>` : ''}</div>${body}`;
+    return `<details class="sec-fold" data-fold="${k}" ${st.printing || P.foldOpen(k) ? 'open' : ''}><summary class="section-title"><h2>${title}</h2>${help}${sub ? `<span class="muted">· ${sub}</span>` : ''}<span class="sec-sp"></span><label class="switch sec-client no-print" title="Si está apagado, el cliente no ve esta sección en su link"><input type="checkbox" data-secflag="${flag}" ${on ? 'checked' : ''}> <span>Mostrar al cliente</span></label></summary>${body}</details>`;
+  };
+  document.addEventListener('click', e => { if (e.target.closest('.sec-client')) e.stopPropagation(); if (e.target.closest('summary .sec-client')) { /* que el clic no pliegue la sección */ const sum = e.target.closest('summary'); sum && sum.parentElement && (sum.parentElement.dataset.keep = sum.parentElement.open ? '1' : '0'); } }, true);
+  document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.keep !== undefined) { const want = d.dataset.keep === '1'; delete d.dataset.keep; if (d.open !== want) d.open = want; } }, true);
+  document.addEventListener('change', e => {
+    const f = e.target.dataset?.secflag; if (!f || !P.editing()) return;
+    st.data.settings[f] = e.target.checked; P.save(true); P.render();
+    P.toast(e.target.checked ? 'El cliente ve esta sección' : 'Sección oculta para el cliente');
+  });
   P.fold = (k, summary, body, cls = '') => `<details class="fold ${cls}" data-fold="${k}" ${st.printing || P.foldOpen(k) ? 'open' : ''}><summary>${summary}</summary><div class="fold-body">${body}</div></details>`;
   document.addEventListener('toggle', e => { const d = e.target; if (!d.matches || !d.matches('details[data-fold]')) return; try { localStorage.setItem(foldKey(d.dataset.fold), d.open ? '1' : '0'); } catch {} }, true);
 

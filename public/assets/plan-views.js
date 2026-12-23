@@ -49,7 +49,7 @@
       const ce = k => ed ? `contenteditable="true" data-ded="${k}"` : '';
       const roles = dd.roles || {};
       const role = (k, f, def) => `<${f === 'name' ? 'b' : 'div class="muted" style="font-size:12px"'} ${ed ? `contenteditable="true" data-role="${k}.${f}"` : ''}>${esc(roles[k]?.[f] || def)}</${f === 'name' ? 'b' : 'div'}>`;
-      html += `<div class="section-title"><h2>Estructura de trabajo y reuniones</h2>${ed ? P.help('Todo lo de esta tarjeta se edita haciendo clic en el texto: porcentaje, descripción, nombres de las etapas, roles y horas. Se guarda solo.') : ''}${ed ? '<span class="muted">· ✎ hacé clic en cualquier texto para editarlo</span>' : ''}${P.hiddenForClient('showDedication')}</div>
+      html += P.section('ded', 'showDedication', 'Estructura de trabajo y reuniones', ed ? P.help('Todo lo de esta tarjeta se edita haciendo clic en el texto: porcentaje, descripción, nombres de las etapas, roles y horas. Se guarda solo.') : '', `
       <div class="card"><div class="dedic">
         <div><div class="big"><span ${ce('percent')}>${esc(dd.percent ?? 30)}</span>%</div><div class="muted">dedicación promedio</div></div>
         <div><h3 style="font-size:16px;margin-bottom:6px">Dedicación esperada del equipo ${esc(d.client.name)} durante la implementación</h3>
@@ -61,7 +61,7 @@
           <tr><td>${role('humand', 'name', 'Equipo Humand')}${role('humand', 'desc', 'Capacitación, guía y soporte técnico')}</td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-ph="${i}.humand"` : ''}>${esc(p.humand)}</td>`).join('')}</tr>
           ${(dd.extraRoles || []).map(x => `<tr><td><b ${ed ? `contenteditable="true" data-xrole="${x.id}.name"` : ''}>${esc(x.name || 'Nuevo rol')}</b><div class="muted" style="font-size:12px" ${ed ? `contenteditable="true" data-xrole="${x.id}.desc"` : ''}>${esc(x.desc || (ed ? 'Qué hace en la implementación' : ''))}</div></td>${(dd.phases || []).map((p, i) => `<td ${ed ? `contenteditable="true" data-xph="${x.id}.${i}"` : ''}>${esc((x.vals || {})[i] || '')}</td>`).join('')}${ed ? `<td class="no-print" style="width:28px"><button class="icon-btn" data-delxrole="${x.id}" title="Quitar este rol">✕</button></td>` : ''}</tr>`).join('')}
         </tbody></table></div>
-      ${ed ? '<div class="row no-print" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-act="ded-role">＋ Agregar rol</button><button class="btn sm ghost" data-act="ded-add">＋ Agregar etapa</button><button class="btn sm ghost" data-act="ded-del">− Quitar la última etapa</button></div>' : ''}</div>`;
+      ${ed ? '<div class="row no-print" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-act="ded-role">＋ Agregar rol</button><button class="btn sm ghost" data-act="ded-add">＋ Agregar etapa</button><button class="btn sm ghost" data-act="ded-del">− Quitar la última etapa</button></div>' : ''}</div>`);
     }
     if (P.show('showOwners')) html += V.owners();
     if (P.show('showAgenda')) {
@@ -89,9 +89,9 @@
         ed ? [`<select class="own-sel" data-oxs="${x.id}">${Object.entries(XSTATUS).map(([k, [l]]) => `<option value="${k}" ${x.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`, ''] : (x.status === 'pend' || !x.status) && x.due && x.due < P.today ? ['Atrasado', 'late'] : XSTATUS[x.status || 'pend'],
         ed ? `<input type="date" class="input own-date" data-oxd="${x.id}" value="${esc(x.due || '')}">` : (x.due ? D.short(x.due) : '—'),
         ed ? `<td class="no-print"><button class="icon-btn" data-delox="${x.id}" title="Quitar fila">✕</button></td>` : '')).join('');
-    return `<div class="section-title"><h2>Responsables</h2>${ed ? P.help('Las filas de los módulos salen solas del cronograma: el estado y la fecha se actualizan con el Gantt. Solo completá quién es responsable del lado del cliente. Para algo que no está en el cronograma (ej.: carga de usuarios, aprobación de RR. HH.), usá ＋ Agregar fila.') : ''}<span class="muted">· quién lleva cada módulo del lado de ${esc(d.client.name)}</span>${P.hiddenForClient('showOwners')}</div>
+    return P.section('owners', 'showOwners', 'Responsables', ed ? P.help('Las filas de los módulos salen solas del cronograma: el estado y la fecha se actualizan con el Gantt. Solo completá quién es responsable del lado del cliente. Para algo que no está en el cronograma (ej.: carga de usuarios, aprobación de RR. HH.), usá ＋ Agregar fila.') : '', `
       <div class="card"><table class="own-t"><thead><tr><th>Módulo o tarea</th><th>Estado</th><th>Fecha</th>${ed ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="4" class="muted">Todavía no hay módulos en el cronograma.</td></tr>`}</tbody></table>
-      ${ed ? '<div class="row no-print" style="margin-top:8px"><button class="btn sm ghost" data-act="own-add">＋ Agregar fila</button></div>' : ''}</div>`;
+      ${ed ? '<div class="row no-print" style="margin-top:8px"><button class="btn sm ghost" data-act="own-add">＋ Agregar fila</button></div>' : ''}</div>`, `quién lleva cada módulo del lado de ${esc(d.client.name)}`);
   };
 
   V.weekInfo = w => {
